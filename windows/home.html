@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>MuseBox</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="home-wrap">
+  <div class="brand">
+    <div class="logo"><img src="voxels/logo-m.png" alt="" draggable="false"></div>
+    <div>
+      <img class="wordmark" src="voxels/wordmark.png" alt="MuseBox" draggable="false">
+      <p class="tagline">10 akun Muse, 1 tempat. Satu ketuk, langsung masuk.</p>
+    </div>
+  </div>
+
+  <div class="actions-row">
+    <button id="open-all" class="btn-primary">Buka Semua</button>
+    <span id="count" class="count"></span>
+  </div>
+
+  <div class="section-title">PILIH AKUN</div>
+  <div id="grid" class="grid"></div>
+  <div id="add-form" class="add-form" style="display:none">
+    <input id="add-name" type="text" maxlength="24" placeholder="Nama akun, mis. Akun Kerja">
+    <button id="add-submit" class="btn-primary">Tambah</button>
+    <button id="add-cancel" class="btn-ghost">Batal</button>
+  </div>
+  <div id="error" class="error"></div>
+  <p class="foot">MuseBox v0.2.0 <span class="credit">— Created by @MidZign</span></p>
+</div>
+<script src="home.js"></script>
+</body>
+</html>

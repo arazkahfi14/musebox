@@ -1,0 +1,22 @@
+# Build outputs
+android/build/
+windows/dist/
+windows/node_modules/
+*.apk
+*.exe
+
+# Generated voxel avatars (regenerate with the scripts in android/tools and windows/scripts)
+android/app/src/main/res/drawable/avatar_*.png
+windows/renderer/voxels/*.png
+
+# Portable login data (user's own accounts, never commit)
+MuseBox-data/
+windows/MuseBox-data/
+
+# Android signing key (never commit)
+*.keystore
+*.jks
+
+# OS / editor
+.DS_Store
+Thumbs.db
