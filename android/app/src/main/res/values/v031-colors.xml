@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MuseBox v0.3.1 — palet Neo-Bento ala Muse Multi.
+     PERHATIAN: 8 warna lama di bawah dipertahankan apa adanya.
+     activity_web.xml (layar chat, tetap gelap) memakai @color/bg,
+     @color/text_primary, @color/text_muted dan @drawable/bg_pill,
+     jadi nilai-nilai itu TIDAK BOLEH diubah. Semua warna terang
+     memakai nama BARU (canvas_bg, ink, teal, dst.) dan hanya
+     dipakai activity_main.xml / item_account.xml + MainActivity. -->
+<resources>
+    <!-- Warna lama (v0.3.0) — dipakai layar WebActivity, jangan diubah. -->
+    <color name="bg">#0F1115</color>
+    <color name="card">#1C1F26</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_muted">#9AA0A6</color>
+    <color name="blue">#4C7DF0</color>
+    <color name="blue_light">#5B8DEF</color>
+    <color name="pill">#262A33</color>
+    <color name="launcher_bg">#5B8DEF</color>
+
+    <!-- Palet Neo-Bento (v0.3.1, dari Theme.kt Muse Multi). -->
+    <color name="canvas_bg">#FAF4DF</color>
+    <color name="surface_white">#FFFFFF</color>
+    <color name="surface_sand">#EFE7CB</color>
+    <color name="ink">#1B1B1F</color>
+    <color name="text_secondary">#46443C</color>
+    <color name="text_muted_light">#5E5A4D</color>
+    <color name="teal">#2A7566</color>
+    <color name="teal_deep">#1F5E52</color>
+    <color name="teal_soft">#BFE3D8</color>
+    <color name="teal_bg">#E6F4EF</color>
+    <color name="teal_ink">#14493F</color>
+    <color name="yellow">#F6B531</color>
+    <color name="yellow_soft">#FFE08A</color>
+    <color name="yellow_bg">#FFF6D4</color>
+    <color name="yellow_ink">#5C3D00</color>
+    <color name="pink">#F4768B</color>
+    <color name="pink_soft">#FFC9D2</color>
+    <color name="pink_bg">#FFEDEF</color>
+    <color name="pink_deep">#A3203E</color>
+    <color name="lavender">#AFAAF5</color>
+    <color name="lavender_soft">#D5D2FF</color>
+    <color name="lavender_bg">#EEEDFF</color>
+    <color name="lavender_deep">#4F49C4</color>
+    <color name="orange">#F59A5B</color>
+    <color name="danger_red">#E5506A</color>
+    <color name="danger_ink">#8F1530</color>
+    <color name="border_subtle">#1F1B1B1F</color>
+    <color name="workspace_text_secondary">#E3F3EE</color>
+    <color name="dock_unselected">#CFCBB8</color>
+    <color name="filter_text_unselected">#E8E4D2</color>
+    <color name="filter_bubble_text">#F4F0DE</color>
+
+    <!-- Varian alpha (8 digit ARGB): teal_bg 55%, canvas 88%/65%,
+         danger_red 14%, putih 16%. -->
+    <color name="teal_bg_55">#8CE6F4EF</color>
+    <color name="canvas_bg_88">#E0FAF4DF</color>
+    <color name="canvas_bg_65">#A6FAF4DF</color>
+    <color name="danger_red_14">#24E5506A</color>
+    <color name="white_16">#29FFFFFF</color>
+</resources>
