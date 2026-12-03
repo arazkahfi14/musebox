@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="app_name">MuseBox</string>
+
+    <string name="subtitle">10 akun Muse, 1 tempat. Satu ketuk, langsung masuk.</string>
+
+    <string name="akun_saya">AKUN SAYA</string>
+
+    <string name="ketuk_untuk_membuka">Ketuk untuk membuka</string>
+
+    <string name="tambah_akun">+ Tambah akun Muse</string>
+
+    <string name="empty_text">Belum ada akun. Ketuk tombol di bawah untuk menambah akun Muse.</string>
+
+    <string name="footer">MuseBox v0.3.1 · Created by Araz</string>
+
+    <string name="nama_akun">Nama akun</string>
+
+    <string name="tambah">Tambah</string>
+
+    <string name="batal">Batal</string>
+
+    <string name="hapus_akun">Hapus akun</string>
+
+    <string name="hapus_konfirmasi">Hapus akun %1$s? Login di akun ini akan ikut terhapus.</string>
+
+    <string name="hapus">Hapus</string>
+
+    <string name="akun_dihapus">Akun dihapus</string>
+
+    <string name="maks_akun">Maksimal 10 akun sudah tercapai</string>
+
+    <string name="tersimpan_download">Tersimpan di Download: %1$s</string>
+
+    <string name="download_gagal">Download gagal: %1$s</string>
+
+    <string name="pilih_file">Pilih file</string>
+
+    <string name="slot_salah">Slot akun salah di proses ini, buka ulang dari daftar akun.</string>
+
+    <string name="pengaturan">Pengaturan</string>
+    <string name="bahasa">Bahasa</string>
+    <string name="bahasa_indonesia">Bahasa Indonesia</string>
+    <string name="bahasa_inggris">English</string>
+    <string name="akun_default">Akun %1$d</string>
+
+    <!-- v0.3.0: jobdesk + kuota + badge -->
+    <string name="jobdesk_hint">Jobdesk (opsional)</string>
+    <string name="persona_hint">Persona: Luffy · Zoro · Nami · Usopp · Robin · Brook · Jinbei</string>
+    <string name="edit_jobdesk">Edit jobdesk</string>
+    <string name="simpan">Simpan</string>
+    <string name="jobdesk_disimpan">Jobdesk disimpan</string>
+    <string name="pesan_baru">● Pesan baru:</string>
+    <string name="kuota_mingguan">Mingguan</string>
+    <string name="kuota_tambahan">Tambahan</string>
+    <string name="kuota_reset">reset</string>
+    <string name="kuota_used">terpakai</string>
+    <string name="kuota_permanen">permanen</string>
+    <string name="kuota_sync">sync</string>
+    <string name="kuota_approval">Approval</string>
+    <string name="sesi_berakhir">Sesi berakhir — buka akun untuk login ulang</string>
+    <string name="notif_channel">Pesan Muse</string>
+    <string name="notif_channel_desc">Pemberitahuan pesan baru dari akun Muse di MuseBox</string>
+
+    <!-- v0.3.1: restyle Neo-Bento ala Muse Multi.
+         CATATAN: kuota_mingguan / kuota_tambahan / kuota_permanen di atas
+         SUDAH ADA (dipakai QuotaStore.quotaLine, nilai "Mingguan" dsb.),
+         jadi label kotak kuota memakai kunci BARU di bawah dengan nilai
+         "Weekly" / "Additional" / "Permanen" seperti screenshot
+         (kotak kuota Muse Multi berbahasa Inggris di kedua locale). -->
+    <string name="subtitle_multi">Multi-Profile Container • muse.ai</string>
+    <string name="node_profil_akun">Node Profil Akun</string>
+    <string name="profil">profil</string>
+    <string name="filter_semua">Semua</string>
+    <string name="filter_aktif">Aktif</string>
+    <string name="filter_baru">Baru</string>
+    <string name="tab_akun">Akun</string>
+    <string name="tab_monitor">Monitor</string>
+    <string name="tab_sesi">Sesi</string>
+    <string name="buka">Buka</string>
+    <string name="kuota_token">Kuota Token</string>
+    <string name="kuota_box_mingguan">Weekly</string>
+    <string name="kuota_box_tambahan">Additional</string>
+    <string name="kuota_box_permanen">Permanen</string>
+    <string name="sync">Sync %s</string>
+    <string name="dibuka">Dibuka %s</string>
+    <string name="x_dibuka">%dx dibuka</string>
+    <string name="sesi_aktif">Sesi Aktif</string>
+    <string name="sesi_kedaluwarsa">Sesi Kedaluwarsa</string>
+    <string name="cookie_tersimpan">Cookie Tersimpan</string>
+    <string name="vm_unknown">VM unknown</string>
+    <string name="terdeteksi">Terdeteksi: %s</string>
+    <string name="ubah_nama">Ubah Nama</string>
+    <string name="reset_sesi">Reset Sesi</string>
+    <string name="reset_konfirmasi">Reset sesi %1$s? Login di akun ini akan ikut terhapus, akun tetap ada di daftar.</string>
+    <string name="sesi_direset">Sesi direset</string>
+    <string name="online">Online</string>
+    <string name="siap">Siap</string>
+    <string name="offline">Offline</string>
+    <string name="live">LIVE • %s</string>
+    <string name="segarkan">Segarkan</string>
+    <string name="disegarkan">Disegarkan</string>
+    <string name="belum_login">Belum login</string>
+    <string name="belum_kuota">Belum ada data kuota.</string>
+    <string name="pesan_baru_pill">✉ Pesan baru</string>
+
+</resources>
