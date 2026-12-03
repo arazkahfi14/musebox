@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.3.1: ikon tab Akun (dua orang). fill putih, di-tint di kode
+     (terpilih = ink, tidak = #CFCBB8). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.6,8a3.4,3.4 0 1,0 6.8,0a3.4,3.4 0 1,0 -6.8,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2,20v-2.2c0,-3.2 2.7,-5.3 6,-5.3s6,2.1 6,5.3V20z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.7,9a2.8,2.8 0 1,0 5.6,0a2.8,2.8 0 1,0 -5.6,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,20v-1.6c0,-2.6 1.6,-4.4 3.5,-4.4S21,15.8 21,18.4V20z" />
+</vector>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.3.1: FAB "+ Tambah" kuning, border ink 2dp. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="27dp" />
+    <solid android:color="@color/yellow" />
+    <stroke
+        android:width="2dp"
+        android:color="@color/ink" />
+</shape>
