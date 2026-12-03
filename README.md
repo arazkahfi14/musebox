@@ -67,7 +67,15 @@ Top: `MuseBox` wordmark as text, `⚙ Settings` button on the right.
 Below it: tagline, `Open All` button, then the account grid — a different voxel letter colour per account letter.
 Footer: `MuseBox v0.2.1 · Created by @MidZign`.
 
-Screenshots of the home screen are in the v0.2.1 release assets and in `docs/screenshots/` (added after the first push).
+## Screenshots
+
+![Home, English](docs/screenshots/home-en-1280.png)
+
+![Home, Indonesian](docs/screenshots/home-id-1280.png)
+
+![Settings, Indonesian, 900px](docs/screenshots/settings-id-900.png)
+
+![Empty state](docs/screenshots/empty-state-1280.png)
 
 ## Features — v0.2.1
 
