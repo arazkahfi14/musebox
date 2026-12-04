@@ -1,0 +1,309 @@
+/* v1.0.0 rebrand — BEGIN: tema terang "Neo-Bento" krem (cermin Android
+   v0.3.2, lihat restyle-v031-spec.md §1). Bukan dark mode lagi.
+   Token: canvas #FAF4DF, kartu putih, teal #2A7566, kuning #F6B531,
+   ink #1B1B1F. Semua selector lama dipertahankan — hanya nilai warna
+   dan radius yang berubah. */
+:root {
+  --bg: #FAF4DF;
+  --panel: #FFFFFF;
+  --panel2: #EFE7CB;
+  --line: #E3DCC0;
+  --text: #1B1B1F;
+  --muted: #5E5A4D;
+  --accent: #2A7566;
+  --accent2: #1F5E52;
+  --yellow: #F6B531;
+  --yellow-ink: #5C3D00;
+  --pink: #F4768B;
+  --pink-deep: #A3203E;
+  --danger: #E5506A;
+  --teal-bg: #E6F4EF;
+  --teal-ink: #14493F;
+}
+/* v1.0.0 rebrand — END */
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+}
+
+button:disabled { opacity: .45; cursor: not-allowed; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip: rect(0 0 0 0);
+  overflow: hidden;
+}
+
+/* ---------- Beranda ---------- */
+.home-wrap { max-width: 960px; margin: 0 auto; padding: 36px 24px 48px; }
+
+/* v1.0.0 rebrand — BEGIN: header jadi banner teal (ala Android §2):
+   kartu teal radius 28px + lingkaran kuning/pink dekoratif di kanan. */
+.brand { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; background: var(--accent); border-radius: 28px; padding: 20px 24px; position: relative; overflow: hidden; }
+.brand::before { content: ""; position: absolute; width: 125px; height: 125px; border-radius: 50%; background: var(--yellow); top: -45px; right: -20px; }
+.brand::after { content: ""; position: absolute; width: 104px; height: 104px; border-radius: 50%; background: var(--pink); bottom: -60px; right: 70px; }
+.brand .logo, .brand .brand-text { position: relative; z-index: 1; }
+/* v1.0.0 rebrand — END */
+
+.logo { width: 64px; height: 64px; flex: none; }
+.logo img { width: 100%; height: 100%; display: block; border-radius: 16px; }
+
+.wordmark-text {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  line-height: 1;
+  white-space: nowrap;
+  color: #fff;
+  margin: 0 0 8px 0;
+}
+.wordmark-text .wm-box { color: var(--yellow); }
+
+.brand-text { min-width: 0; }
+
+.tagline { color: #E3F3EE; font-size: 15px; line-height: 1.55; max-width: 640px; margin: 0; }
+
+.actions-row { display: flex; gap: 12px; align-items: center; margin: 16px 0 20px; flex-wrap: wrap; }
+
+/* v1.0.0 rebrand — BEGIN: tombol utama kuning (ala FAB Tambah Android §5),
+   teks ink, border ink. */
+.btn-primary { background: var(--yellow); color: var(--text); border: 1.5px solid var(--text); border-radius: 10px; padding: 11px 20px; font-size: 15px; font-weight: 700; cursor: pointer; }
+.btn-primary:hover { background: #E5A625; }
+/* v1.0.0 rebrand — END */
+
+.btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 11px 16px; font-size: 14px; cursor: pointer; }
+.btn-ghost:hover { color: var(--text); border-color: #C9C0A0; }
+
+.count { color: var(--muted); font-size: 13px; }
+
+.section-title { font-size: 13px; letter-spacing: 2px; color: var(--text); font-weight: 700; margin: 6px 0 12px; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+
+/* ---------- Kartu akun ---------- */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 16px; text-align: center; color: var(--text); position: relative; transition: border-color .15s, transform .15s; cursor: pointer; font-family: inherit; }
+.card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.card.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+.avatar-voxel { width: 64px; height: 64px; display: block; margin: 2px auto 10px; }
+.card:hover .avatar-voxel { animation: voxel-pop .45s ease; }
+.card:active .avatar-voxel { transform: scale(.92); }
+@keyframes voxel-pop {
+  0% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-6px) scale(1.08) rotate(-2deg); }
+  100% { transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card:hover .avatar-voxel { animation: none; }
+}
+
+.avatar-fallback { width: 64px; height: 64px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; color: #fff; margin: 2px auto 10px; }
+
+/* v1.0.0 avatar: avatar chibi Mugiwara di kartu akun + grid pemilih avatar
+   (diport dari v035) + gambar custom hasil upload sendiri. */
+.avatar-mugiwara { width: 64px; height: 64px; display: block; margin: 2px auto 10px; border-radius: 12px; cursor: pointer; }
+.card:hover .avatar-mugiwara { animation: voxel-pop .45s ease; }
+.card:active .avatar-mugiwara { transform: scale(.92); }
+.avatar-custom { width: 64px; height: 64px; display: block; margin: 2px auto 10px; border-radius: 12px; cursor: pointer; object-fit: cover; }
+.card:hover .avatar-custom { animation: voxel-pop .45s ease; }
+.card:active .avatar-custom { transform: scale(.92); }
+@media (prefers-reduced-motion: reduce) {
+  .card:hover .avatar-mugiwara { animation: none; }
+  .card:hover .avatar-custom { animation: none; }
+}
+
+.avatar-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 12px 0; }
+.avatar-choice { background: var(--panel2); border: 2px solid transparent; border-radius: 12px; padding: 8px 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--text); font-family: inherit; }
+.avatar-choice:hover { border-color: var(--accent); }
+.avatar-choice.selected { border-color: var(--accent); background: var(--panel); }
+.avatar-choice img { width: 56px; height: 56px; border-radius: 10px; display: block; }
+.avatar-choice-letter { width: 56px; height: 56px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; background: var(--accent); color: #fff; }
+.avatar-choice-label { font-size: 12px; }
+
+.card .name { font-size: 16px; font-weight: 700; margin-bottom: 3px; word-break: break-word; display: block; }
+.card .meta { font-size: 12px; color: var(--muted); display: block; }
+
+/* v0.3.0: jobdesk + kuota + pesan belum dibaca di kartu. */
+.card .jobdesk { display: block; font-size: 13px; color: var(--text); margin-bottom: 3px; word-break: break-word; }
+.card .quota { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; word-break: break-word; line-height: 1.5; }
+.card .unread { display: block; font-size: 12px; color: var(--pink-deep); margin-bottom: 3px; word-break: break-word; line-height: 1.5; }
+
+.card .remove { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.card .remove:hover { background: #FFEDEF; color: var(--pink-deep); }
+
+.card .edit-jobdesk { position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.card .edit-jobdesk:hover { background: var(--panel2); color: var(--text); }
+
+.card.add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 132px; border-style: dashed; border-color: var(--accent); color: var(--muted); font-size: 15px; }
+.card.add:hover { color: var(--text); }
+.card.add .plus { font-size: 30px; line-height: 1; color: var(--accent); }
+
+.add-form { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.add-form input { flex: 1; min-width: 160px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 11px 12px; font-size: 15px; outline: none; }
+.add-form input:focus { border-color: var(--accent); }
+#add-persona-hint { flex-basis: 100%; margin: 2px 0 0 0; }
+
+.error { color: var(--pink-deep); font-size: 13px; margin-top: 10px; }
+
+.empty { color: var(--muted); font-size: 14px; line-height: 1.6; padding: 8px 0; }
+
+.empty-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 32px 24px; text-align: center; grid-column: 1 / -1; }
+.empty-logo { width: 96px; height: 96px; display: block; margin: 0 auto 16px; border-radius: 20px; }
+.empty-panel h2 { font-size: 20px; margin-bottom: 8px; }
+.empty-panel p { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 480px; margin: 0 auto 20px; }
+
+.btn-big { padding: 13px 24px; font-size: 16px; }
+
+.foot { margin-top: 34px; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center; }
+.foot .credit { color: var(--text); }
+
+/* ---------- Modal Pengaturan ---------- */
+.modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal[hidden] { display: none; }
+.modal-backdrop { position: absolute; inset: 0; background: rgba(27, 27, 31, .45); }
+.modal-card { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 24px; width: min(440px, 100%); max-height: 90vh; overflow-y: auto; }
+.modal-card h2 { font-size: 19px; margin-bottom: 18px; margin-top: 0; }
+.modal-card input[type="text"], .modal-card input[type="password"] { width: 100%; box-sizing: border-box; background: #fff; border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 11px 12px; font-size: 14px; outline: none; }
+.modal-card input[type="text"]:focus, .modal-card input[type="password"]:focus { border-color: var(--accent); }
+
+.setting-row { margin-bottom: 18px; }
+.setting-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.setting-value { font-size: 13px; word-break: break-all; line-height: 1.5; margin: 0 0 4px 0; }
+.setting-note { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: 6px; }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg-btn { background: transparent; border: 0; color: var(--muted); padding: 9px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.seg-btn:hover { color: var(--text); }
+.seg-btn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* v0.3.0: form + tombol VPN di modal Pengaturan. */
+.vpn-select { width: 100%; box-sizing: border-box; background: #fff; border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 12px; font-size: 14px; margin-bottom: 10px; outline: none; }
+.vpn-select:focus { border-color: var(--accent); }
+.vpn-proxy-form { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.vpn-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+
+/* v1.0.0 accounts — email + badge OTP + hint login + toggle VPN per-akun. */
+.card .email { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; word-break: break-all; }
+.card .otp-badge { display: block; font-size: 12px; color: #fbbf24; background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .45); border-radius: 8px; padding: 4px 7px; margin-bottom: 3px; word-break: break-word; line-height: 1.5; }
+.card .login-hint { display: block; font-size: 12px; color: #fbbf24; margin-bottom: 3px; word-break: break-word; line-height: 1.5; }
+.card .vpn-toggle { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; margin-top: 5px; cursor: pointer; }
+.card .vpn-toggle:hover { color: var(--text); border-color: #3a4152; }
+.card .vpn-toggle.on { color: #4ade80; border-color: #22c55e; }
+.card .vpn-toggle.off { color: var(--muted); }
+.card .vpn-toggle.disabled { opacity: .55; cursor: not-allowed; }
+.card .vpn-toggle.disabled:hover { color: var(--muted); border-color: var(--line); }
+
+/* v0.3.3: gembok PIN di kartu akun + modal PIN. */
+.card .pinlock { display: block; font-size: 12px; color: #B45309; margin-bottom: 3px; word-break: break-word; }
+.card .pin-btn { position: absolute; top: 8px; left: 38px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.card .pin-btn:hover { background: var(--panel2); color: var(--text); }
+.card .pin-btn.locked { color: #B45309; }
+.pin-input { text-align: center; letter-spacing: 6px; font-size: 18px !important; }
+.pin-by { display: flex; gap: 16px; margin-top: 4px; flex-wrap: wrap; }
+.pin-by label { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); cursor: pointer; }
+.pin-by input[type="radio"] { accent-color: var(--accent); }
+
+/* ---------- Toolbar ---------- */
+/* v1.0.0 rebrand — BEGIN: toolbar = "dock gelap" (ala dock bawah Android
+   §5): latar ink gelap, teks krem, tab aktif beralas krem. File
+   toolbar.html sendiri di luar sandbox area ini — hanya kulitnya yang
+   diubah di sini. */
+.toolbar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px; background: #1B1B1F; border-bottom: 1px solid #1B1B1F; }
+
+.nav-btn { width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: #CFCBB8; font-size: 16px; flex: none; }
+
+.tabs { display: flex; gap: 4px; align-items: center; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+
+.tab { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 9px; border: 1px solid transparent; background: transparent; color: #CFCBB8; font-size: 13px; white-space: nowrap; max-width: 170px; cursor: pointer; font-family: inherit; }
+.tab:hover { background: rgba(250, 244, 223, .12); color: #F4F0DE; }
+.tab.active { background: var(--bg); color: var(--text); border-color: var(--bg); }
+.tab .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.tab .tname { overflow: hidden; text-overflow: ellipsis; }
+.tab .x { border: 0; background: transparent; color: inherit; font-size: 13px; padding: 0 2px; border-radius: 4px; opacity: .7; cursor: pointer; }
+.tab .x:hover { opacity: 1; color: var(--danger); }
+
+/* v0.3.0: titik pesan belum dibaca + lencana Approval di tab. */
+.tab .unread-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; flex: none; }
+.tab .appr-badge { background: var(--yellow); color: var(--text); font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 9px; flex: none; }
+
+.tab-add { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px dashed rgba(250, 244, 223, .4); background: transparent; color: #CFCBB8; font-size: 17px; cursor: pointer; }
+.tab-add:hover { color: #F4F0DE; border-color: rgba(250, 244, 223, .7); }
+
+.settings-btn { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid rgba(250, 244, 223, .25); background: transparent; color: #E8E4D2; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; font-family: inherit; }
+.settings-btn:hover { background: rgba(250, 244, 223, .12); color: #F4F0DE; }
+
+/* v0.3.0: tombol status VPN di toolbar. */
+.vpn-btn { flex: none; padding: 7px 12px; border-radius: 9px; border: 1px solid rgba(250, 244, 223, .25); background: transparent; color: #CFCBB8; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; font-family: inherit; }
+.vpn-btn:hover { background: rgba(250, 244, 223, .12); color: #F4F0DE; }
+.vpn-btn.off { color: #CFCBB8; }
+.vpn-btn.connecting { color: var(--yellow); border-color: var(--yellow); }
+.vpn-btn.on { color: #7FD1C0; border-color: var(--accent); }
+.vpn-btn.us { color: #4ADE80; border-color: #22C55E; }
+.vpn-btn.error { color: #F87171; border-color: #EF4444; }
+/* v1.0.0 rebrand — END */
+
+/* v1.0.0 room — BEGIN: Ruang Kru.
+   Satu blok mandiri, hanya memakai var(--*) supaya ikut tema (rebrand
+   terang nanti tinggal mengubah variabel di :root). Status kirim:
+   antre = kuning, terkirim = hijau, gagal = merah. */
+/* v1.0.0 room — BEGIN */
+.room-section { max-width: 960px; }
+.room-head h2 { font-size: 22px; margin: 0 0 6px 0; }
+.room-sub { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 12px 0; }
+.room-note { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 13px; color: var(--muted); line-height: 1.6; margin: 0 0 16px 0; }
+.room-relay-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.room-toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.room-toggle input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+.room-relay-status { font-size: 13px; color: var(--muted); }
+.room-peraccount { margin-bottom: 16px; }
+.room-peraccount-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.room-account-toggles { display: flex; gap: 8px; flex-wrap: wrap; }
+.room-acct-toggle { display: flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.room-acct-toggle input[type="checkbox"] { accent-color: var(--accent); }
+.room-sender-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+.room-post-form { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 20px; }
+.room-form-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.room-form-row + .room-text { margin-top: 10px; }
+.room-select { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 12px; font-size: 14px; outline: none; }
+.room-select:focus { border-color: var(--accent); }
+.room-text { width: 100%; box-sizing: border-box; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 11px 12px; font-size: 14px; font-family: inherit; resize: vertical; outline: none; }
+.room-text:focus { border-color: var(--accent); }
+.room-post-form .room-form-row:last-child { margin-top: 10px; }
+.room-list-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.room-list-head .section-title { margin: 0; }
+.room-status { font-size: 13px; color: var(--muted); flex: 1; }
+.room-list { display: flex; flex-direction: column; gap: 12px; }
+.room-msg { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.room-msg-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.room-sender { font-size: 14px; font-weight: 600; }
+.room-target { font-size: 13px; color: var(--muted); }
+.room-time { font-size: 12px; color: var(--muted); margin-left: auto; }
+.room-msg-text { font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.room-deliveries { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.room-delivery { font-size: 12px; border-radius: 8px; padding: 4px 9px; border: 1px solid var(--line); color: var(--muted); }
+.room-delivery.queued { color: #f59e0b; border-color: #f59e0b; }
+.room-delivery.delivered { color: #4ade80; border-color: #22c55e; }
+.room-delivery.failed { color: #f87171; border-color: #ef4444; }
+.room-delivery-err { opacity: .8; }
+.room-reply { margin-top: 10px; padding: 10px 12px; background: var(--panel2); border-left: 3px solid var(--accent); border-radius: 8px; }
+.room-reply-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.room-msg-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.room-btn { padding: 7px 12px; font-size: 13px; }
+.room-empty { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.room-foot-row { margin-top: 20px; }
+/* Lencana jumlah antre di tombol Ruang Kru (Beranda) + tab Room. */
+.room-count-badge { background: #8b5cf6; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 9px; margin-left: 6px; }
+.tab .room-badge { background: #8b5cf6; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 9px; flex: none; }
+/* v1.0.0 room — END */
