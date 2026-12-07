@@ -1,6 +1,6 @@
-# MuseCrew v1.0.1 — Windows (.exe portable)
+# MuseCrew v1.0.2 — Windows (.exe portable)
 # Jalankan manual dari tab Actions (workflow_dispatch).
-# Output: dist/MuseCrew-1.0.1-Windows-Portable.exe
+# Output: dist/MuseCrew-1.0.2-Windows-Portable.exe
 # v1.0.0 rebrand — PENTING (lompat 0.3.5 -> 1.0.0): updater 0.3.5 lama
 # HANYA mencari asset bernama MuseBox-*-Windows-Portable.exe, jadi
 # rilis 1.0.0 di GitHub WAJIB juga mempublikasikan biner yang sama
@@ -50,25 +50,26 @@ jobs:
 
       # v1.0.0 rebrand: salinan nama lama untuk updater 0.3.5 (hanya
       # mencari MuseBox-*.exe). Bila langkah ini dihapus, user 0.3.5
-      # tidak akan pernah menemukan update 1.0.1.
+      # tidak akan pernah menemukan update 1.0.2.
       - name: Copy legacy-name EXE (updater 0.3.5)
-        run: copy dist\MuseCrew-1.0.1-Windows-Portable.exe dist\MuseBox-1.0.1-Windows-Portable.exe
+        run: copy dist\MuseCrew-1.0.2-Windows-Portable.exe dist\MuseBox-1.0.2-Windows-Portable.exe
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MuseCrew-1.0.1-Windows-Portable
-          path: windows/dist/MuseCrew-1.0.1-Windows-Portable.exe
+          name: MuseCrew-1.0.2-Windows-Portable
+          path: windows/dist/MuseCrew-1.0.2-Windows-Portable.exe
           if-no-files-found: error
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: MuseCrew v1.0.1 (build ${{ github.run_number }})
+          name: MuseCrew v1.0.2 (build ${{ github.run_number }})
           files: |
-            windows/dist/MuseCrew-1.0.1-Windows-Portable.exe
-            windows/dist/MuseBox-1.0.1-Windows-Portable.exe
+            windows/dist/MuseCrew-1.0.2-Windows-Portable.exe
+            windows/dist/MuseBox-1.0.2-Windows-Portable.exe
           body: |
-            MuseCrew v1.0.1 — Windows portable.
-            Perbaikan alur tambah akun: tambah akun kini login Gmail langsung di tab (Google sign-in, seperti MuseBox 0.3.x) — bukan isi email di form. Semua Gmail sudah login di dalam MuseCrew, tinggal pilih akun mana yang dibuka. Notifikasi OTP dipertahankan: aplikasi menyebut nama akun yang minta kode; kode tetap diambil dari Gmail dan diketik sendiri di tab akun.
+            MuseCrew v1.0.2 — Windows portable.
+            Mode Urban ditambahkan tanpa menghapus OpenVPN/WARP/Proxy: proxy aktif ekstensi Urban VPN di Chrome/Edge disinkronkan hanya ke akun yang toggle Urban-nya aktif. Relay Ruang Kru kini langsung dicoba, membuka tab tujuan bila perlu, dan hanya menandai terkirim setelah pesan terbukti masuk chat. Home menampilkan hari dan jam reset kuota mingguan. Ada tab khusus ChatGPT dengan sesi login terpisah dan pilihan ikut Urban/Proxy atau langsung.
+
