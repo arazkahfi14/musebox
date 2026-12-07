@@ -1,6 +1,7 @@
-// MuseCrew — Desktop (Windows) v1.0.1
-// Satu jendela, satu tab per akun Muse. Tiap akun pakai partisi sesi sendiri
-// Wrapper desktop untuk muse.ai.
+// MuseCrew — Desktop (Windows) v1.0.2
+// Satu jendela, satu tab per akun Muse + satu tab khusus ChatGPT.
+// Tiap akun Muse dan tab ChatGPT memakai partisi sesi sendiri.
+// Wrapper desktop untuk muse.ai dan chatgpt.com.
 //
 // v1.0.0 rebrand — BEGIN (area REBRAND + LIGHT THEME + ICON + UPDATER +
 // DATA-DIR MIGRATION; nomor versi kini 1.0.0 — dinaikkan koordinator saat
@@ -162,7 +163,7 @@
 //   - VPN (lihat bagian "VPN" di bawah): mode OpenVPN+VPN Gate (exit
 //     USA), WARP (tanpa pilih negara), dan proxy manual per aplikasi.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, dialog, Notification, shell, safeStorage, clipboard } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, dialog, Notification, shell, safeStorage, clipboard, net: electronNet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -171,6 +172,8 @@ const net = require('net'); // v1.0.0 vpn — BEGIN: dipakai health-check TCP se
 const roomStore = require('./room-store'); // Ruang Kru: logika murni (tanpa Electron)
 
 const MUSE_URL = 'https://muse.ai';
+const CHATGPT_URL = 'https://chatgpt.com';
+const CHATGPT_PARTITION = 'persist:chatgpt';
 const MAX_ACCOUNTS = 25; // v1.0.0 accounts — limit naik dari 10 ke 25 (slot 0-24).
 const TOOLBAR_H = 52;
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -592,6 +595,7 @@ function loadSettings() {
     const vpnDefaults = defaultVpnSettings();
     return {
       language: s.language === 'en' ? 'en' : 'id',
+      chatgptVpn: s.chatgptVpn === true,
       vpn: {
         ...vpnDefaults,
         ...(s.vpn || {}),
@@ -603,7 +607,7 @@ function loadSettings() {
         perAccount: { ...((s.room && s.room.perAccount) || {}) },
       },
     };
-  } catch { return { language: 'id', vpn: defaultVpnSettings(), room: defaultRoomSettings() }; }
+  } catch { return { language: 'id', chatgptVpn: false, vpn: defaultVpnSettings(), room: defaultRoomSettings() }; }
 }
 
 function saveSettings(s) {
@@ -648,6 +652,7 @@ function roomRelayEnabledFor(slot) {
 let win = null;
 let toolbarView = null;
 let homeView = null;
+let chatgptView = null; // tab khusus ChatGPT (partisi sendiri, bukan akun Muse)
 // v1.0.0 room — BEGIN: view Room terpisah DIHAPUS — Room adalah satu
 // seksi di home.html/home.js (room.html tidak pernah dibuat oleh agen
 // sebelumnya, jadi loadFile-nya akan gagal). showRoom() kini
@@ -663,7 +668,7 @@ let avatarNormalized = false;
 for (const a of accounts) { if (normalizeAvatar(a)) avatarNormalized = true; }
 if (avatarNormalized) saveAccounts(accounts);
 // v1.0.0 avatar — END
-let active = 'home'; // 'home' | 'room' | nomor slot
+let active = 'home'; // 'home' | 'room' | 'chatgpt' | nomor slot
 
 // v0.3.3: slot yang PIN-nya sudah diverifikasi di sesi ini (tidak
 // persisten — tutup tab / tutup aplikasi = terkunci lagi).
@@ -751,7 +756,7 @@ function state() {
     accounts: accounts.map(a => ({ ...withLiveData(a) })),
     openSlots: [...accountViews.keys()],
     active,
-    settings: { language: settings.language },
+    settings: { language: settings.language, chatgptVpn: settings.chatgptVpn === true },
     vpn: vpnPublicState(),
     version: app.getVersion(),
     dataDir: dataDirInfo.dataDir,
@@ -781,6 +786,7 @@ function layout() {
   // tetap menampilkan homeView; home.js yang mengganti seksinya).
   if (homeView) homeView.setBounds((active === 'home' || active === 'room') ? content : hidden);
   // v1.0.0 room — END
+  if (chatgptView) chatgptView.setBounds(active === 'chatgpt' ? content : hidden);
   for (const [slot, view] of accountViews) view.setBounds(slot === active ? content : hidden);
 }
 
@@ -832,6 +838,7 @@ function createAccountView(slot) {
   // applyProxy() tetap dapat proxy-nya di sini; (b) pantau judul + URL
   // untuk deteksi OTP (lihat checkOtpSignal di bawah).
   if (settings.vpn && settings.vpn.mode === 'proxy') applyProxyToPartition(slot);
+  else if (settings.vpn && settings.vpn.mode === 'urban') applyUrbanToPartition(slot);
   view.webContents.on('page-title-updated', (_e, title) => {
     let url = '';
     try { url = view.webContents.getURL() || ''; } catch (e) {}
@@ -866,6 +873,40 @@ function showRoom() {
   return { ok: true };
 }
 // v1.0.0 room — END
+
+// Tab khusus ChatGPT: satu view tetap di toolbar, sesi login tersimpan di
+// partisi persist:chatgpt dan terpisah dari semua akun Muse. Kuota/reset
+// dan relay Ruang Kru tetap khusus Muse; tab ini hanya untuk chatgpt.com.
+function createChatgptView() {
+  wireSession(CHATGPT_PARTITION);
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: CHATGPT_PARTITION,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  view.webContents.setUserAgent(CHROME_UA);
+  view.webContents.setWindowOpenHandler(({ url }) => {
+    view.webContents.loadURL(url); // tautan _blank tetap di tab ChatGPT
+    return { action: 'deny' };
+  });
+  if (settings.vpn && settings.vpn.mode === 'proxy') applyProxyToChatgpt();
+  else if (settings.vpn && settings.vpn.mode === 'urban') applyUrbanToChatgpt();
+  view.webContents.loadURL(CHATGPT_URL);
+  win.contentView.addChildView(view);
+  chatgptView = view;
+  return view;
+}
+
+function showChatgpt() {
+  if (!chatgptView || chatgptView.webContents.isDestroyed()) createChatgptView();
+  active = 'chatgpt';
+  layout();
+  broadcast();
+  return { ok: true };
+}
 
 function openAccount(slot) {
   const acc = accounts.find(a => a.slot === slot);
@@ -1358,6 +1399,10 @@ function vpnPublicState() {
     proxyPort: p.port || '',
     proxyUsername: p.username || '',
     proxyHasPassword: !!(p.passwordEnc || p.passwordPlain),
+    urbanInstalled: !!urbanProxyState.installed,
+    urbanConnected: !!urbanProxyState.connected,
+    urbanBrowser: urbanProxyState.browser || null,
+    urbanEndpoint: urbanProxyState.endpoint || null,
   };
 }
 
@@ -1858,9 +1903,268 @@ async function disconnectOpenVpn() {
   return { ok: true };
 }
 
+
+// --- Urban VPN per akun (model ekstensi browser) ---
+// Urban VPN Windows adalah VPN global dan tidak punya API/split tunneling
+// Windows untuk memilih akun MuseCrew. Mode Urban karena itu menyinkronkan
+// konfigurasi proxy yang sedang aktif dari ekstensi Urban VPN Proxy di
+// Chrome/Edge, lalu menerapkannya HANYA ke partisi akun yang toggle-nya
+// aktif. Ekstensi Urban tidak dimuat/ditanam ke MuseCrew (content script
+// ekstensi itu pernah ditemukan mengumpulkan percakapan AI); yang dibaca
+// hanya preferences.proxy milik ekstensi di profil browser. Negara/connect
+// tetap dipilih user di ekstensi Chrome/Edge. Mode OpenVPN/WARP/Proxy lama
+// tidak dihapus. Bila ekstensi belum terhubung, akun Urban fail-closed
+// (proxy lokal mati) supaya tidak diam-diam keluar lewat IP asli.
+const URBAN_EXTENSION_ID = 'eppiocemhmnlbhjplcgkofciiegomcon';
+const URBAN_EXTENSION_URL = 'https://chromewebstore.google.com/detail/urban-vpn-proxy/eppiocemhmnlbhjplcgkofciiegomcon';
+let urbanProxyState = { installed: false, connected: false, browser: null, endpoint: null, config: null, signature: '' };
+let urbanPollTimer = null;
+
+function readJsonSafe(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; }
+}
+
+function urbanBrowserRoots() {
+  const local = process.env.LOCALAPPDATA || (process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'AppData', 'Local') : '');
+  if (!local) return [];
+  return [
+    { browser: 'Chrome', root: path.join(local, 'Google', 'Chrome', 'User Data') },
+    { browser: 'Edge', root: path.join(local, 'Microsoft', 'Edge', 'User Data') },
+  ];
+}
+
+function urbanProfileDirs(root) {
+  let names = [];
+  try { names = fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch (e) {}
+  const wanted = names.filter(name => name === 'Default' || /^Profile \d+$/.test(name) || name === 'Guest Profile');
+  wanted.sort((a, b) => (a === 'Default' ? -1 : b === 'Default' ? 1 : a.localeCompare(b)));
+  return wanted.map(name => path.join(root, name));
+}
+
+function urbanProxyServer(value) {
+  if (!value || typeof value !== 'object') return null;
+  const host = String(value.host || '').trim();
+  const port = Number(value.port);
+  let scheme = String(value.scheme || 'http').trim().toLowerCase();
+  if (scheme === 'socks') scheme = 'socks5';
+  if (!/^[A-Za-z0-9._-]+$/.test(host)) return null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (!['http', 'https', 'socks4', 'socks5'].includes(scheme)) return null;
+  return { scheme, host, port, endpoint: `${host}:${port}`, rule: `${scheme}://${host}:${port}` };
+}
+
+function normalizeUrbanProxy(proxy) {
+  if (!proxy || typeof proxy !== 'object') return null;
+  const bypass = ['<local>'];
+  const addBypass = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const value = String(item || '').trim();
+      if (/^[A-Za-z0-9.*:_-]+$/.test(value) && !bypass.includes(value)) bypass.push(value);
+    }
+  };
+  if (proxy.mode === 'fixed_servers' && proxy.rules && typeof proxy.rules === 'object') {
+    const rules = proxy.rules;
+    addBypass(rules.bypassList);
+    const single = urbanProxyServer(rules.singleProxy);
+    if (single) {
+      return { proxyRules: single.rule, proxyBypassRules: bypass.join(','), endpoint: single.endpoint };
+    }
+    const parts = [];
+    const endpoints = [];
+    const map = [['http', rules.proxyForHttp], ['https', rules.proxyForHttps], ['ftp', rules.proxyForFtp]];
+    for (const [scheme, value] of map) {
+      const server = urbanProxyServer(value);
+      if (server) { parts.push(`${scheme}=${server.rule}`); endpoints.push(server.endpoint); }
+    }
+    const fallback = urbanProxyServer(rules.fallbackProxy);
+    if (fallback && !parts.length) {
+      return { proxyRules: fallback.rule, proxyBypassRules: bypass.join(','), endpoint: fallback.endpoint };
+    }
+    if (parts.length) {
+      return { proxyRules: parts.join(';'), proxyBypassRules: bypass.join(','), endpoint: endpoints[0] };
+    }
+    return null;
+  }
+  if (proxy.mode === 'pac_script' && proxy.pacScript && typeof proxy.pacScript === 'object') {
+    addBypass(proxy.pacScript.bypassList);
+    const url = String(proxy.pacScript.url || '').trim();
+    if (/^https?:\/\//i.test(url)) {
+      return { pacScript: url, proxyBypassRules: bypass.join(','), endpoint: 'PAC' };
+    }
+    const data = String(proxy.pacScript.data || '');
+    if (data) {
+      return {
+        pacScript: 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(data, 'utf8').toString('base64'),
+        proxyBypassRules: bypass.join(','),
+        endpoint: 'PAC',
+      };
+    }
+  }
+  return null;
+}
+
+function detectUrbanProxy() {
+  const found = [];
+  for (const { browser, root } of urbanBrowserRoots()) {
+    for (const profileDir of urbanProfileDirs(root)) {
+      const extensionDir = path.join(profileDir, 'Extensions', URBAN_EXTENSION_ID);
+      let installed = false;
+      try { installed = fs.existsSync(extensionDir); } catch (e) {}
+      let config = null;
+      let mtime = 0;
+      for (const fileName of ['Preferences', 'Secure Preferences']) {
+        const file = path.join(profileDir, fileName);
+        const prefs = readJsonSafe(file);
+        const entry = prefs && prefs.extensions && prefs.extensions.settings
+          ? prefs.extensions.settings[URBAN_EXTENSION_ID]
+          : null;
+        if (entry) installed = true;
+        const proxy = entry && ((entry.preferences && entry.preferences.proxy) || entry.proxy);
+        const normalized = normalizeUrbanProxy(proxy);
+        if (normalized) {
+          config = normalized;
+          try { mtime = Math.max(mtime, fs.statSync(file).mtimeMs); } catch (e) {}
+        }
+      }
+      if (installed || config) {
+        found.push({ installed: true, connected: !!config, browser, endpoint: config ? config.endpoint : null, config, mtime });
+      }
+    }
+  }
+  found.sort((a, b) => Number(b.connected) - Number(a.connected) || b.mtime - a.mtime);
+  const best = found[0] || { installed: false, connected: false, browser: null, endpoint: null, config: null };
+  const signature = JSON.stringify([best.installed, best.connected, best.browser, best.endpoint, best.config]);
+  return { ...best, signature };
+}
+
+async function applyUrbanToPartition(slot) {
+  const acc = accounts.find(a => a.slot === slot);
+  try {
+    const ses = session.fromPartition(partitionFor(slot));
+    if (acc && acc.vpnProxy === false) {
+      await ses.setProxy({ mode: 'direct' });
+    } else if (urbanProxyState.config) {
+      await ses.setProxy(urbanProxyState.config);
+    } else {
+      // Fail-closed: akun yang diaktifkan untuk Urban tidak boleh bocor
+      // langsung bila ekstensi Urban belum terhubung.
+      await ses.setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: '<local>' });
+    }
+    if (ses.closeAllConnections) await ses.closeAllConnections();
+  } catch (e) {}
+}
+
+async function applyUrbanToChatgpt() {
+  try {
+    const ses = session.fromPartition(CHATGPT_PARTITION);
+    if (settings.chatgptVpn !== true) {
+      await ses.setProxy({ mode: 'direct' });
+    } else if (urbanProxyState.config) {
+      await ses.setProxy(urbanProxyState.config);
+    } else {
+      await ses.setProxy({ proxyRules: '127.0.0.1:9', proxyBypassRules: '<local>' });
+    }
+    if (ses.closeAllConnections) await ses.closeAllConnections();
+  } catch (e) {}
+}
+
+async function applyUrban() {
+  urbanProxyState = detectUrbanProxy();
+  for (const part of ['persist:home', 'persist:toolbar']) {
+    try { await session.fromPartition(part).setProxy({ mode: 'direct' }); } catch (e) {}
+  }
+  for (let i = 0; i < MAX_ACCOUNTS; i++) await applyUrbanToPartition(i);
+  await applyUrbanToChatgpt();
+  const detail = urbanProxyState.connected ? null : (urbanProxyState.installed ? 'urbanNotConnected' : 'urbanMissing');
+  vpnState = {
+    mode: 'urban',
+    status: urbanProxyState.connected ? 'connected' : 'error',
+    ip: null,
+    country: urbanProxyState.connected ? 'Urban VPN' : null,
+    countryCode: null,
+    detail,
+    serverHost: urbanProxyState.endpoint,
+    step: null,
+    fallbackCountry: null,
+  };
+  broadcast();
+  if (!urbanProxyState.connected) return { ok: false, errorKey: detail, vpn: vpnPublicState() };
+  return { ok: true, vpn: vpnPublicState() };
+}
+
+async function refreshUrbanProxy() {
+  if (!settings.vpn || settings.vpn.mode !== 'urban') return;
+  const before = urbanProxyState.signature;
+  const detected = detectUrbanProxy();
+  if (detected.signature === before && vpnState.mode === 'urban') return;
+  await applyUrban();
+}
+
+function startUrbanPoll() {
+  if (urbanPollTimer) return;
+  urbanPollTimer = setInterval(() => { refreshUrbanProxy().catch(() => {}); }, 15000);
+}
+
+function stopUrbanPoll() {
+  if (urbanPollTimer) clearInterval(urbanPollTimer);
+  urbanPollTimer = null;
+}
+
+function openUrbanExtension() {
+  shell.openExternal(URBAN_EXTENSION_URL);
+  return { ok: true };
+}
+
+async function fetchIpJsonViaSession(ses, url, parse) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+    try {
+      const req = electronNet.request({ url, session: ses, useSessionCookies: false });
+      const timer = setTimeout(() => { try { req.abort(); } catch (e) {} finish(null); }, IP_CHECK_TIMEOUT_MS);
+      req.on('response', (res) => {
+        let body = '';
+        res.on('data', (chunk) => { body += chunk.toString(); });
+        res.on('end', () => {
+          clearTimeout(timer);
+          if (res.statusCode < 200 || res.statusCode >= 300) return finish(null);
+          try { finish(parse(JSON.parse(body)) || null); } catch (e) { finish(null); }
+        });
+        res.on('error', () => { clearTimeout(timer); finish(null); });
+      });
+      req.on('error', () => { clearTimeout(timer); finish(null); });
+      req.end();
+    } catch (e) { finish(null); }
+  });
+}
+
+async function checkPublicIpForMode() {
+  const mode = settings.vpn && settings.vpn.mode;
+  if (mode === 'urban' || mode === 'proxy') {
+    const acc = accounts.find(a => a.vpnProxy !== false);
+    if (acc || settings.chatgptVpn === true) {
+      const ses = session.fromPartition(acc ? partitionFor(acc.slot) : CHATGPT_PARTITION);
+      let r = await fetchIpJsonViaSession(ses, IP_CHECK_URL, (j) => ({
+        ip: j.ip || null, country: j.country_name || null, countryCode: j.country_code || null,
+      }));
+      if (r && r.ip) return r;
+      r = await fetchIpJsonViaSession(ses, IP_CHECK_URL_2, (j) => {
+        if (j.status !== 'success') return null;
+        return { ip: j.query || null, country: j.country || null, countryCode: j.countryCode || null };
+      });
+      if (r && r.ip) return r;
+      r = await fetchIpJsonViaSession(ses, IP_CHECK_FALLBACK_URL, (j) => ({ ip: j.ip || null, country: null, countryCode: null }));
+      if (r && r.ip) return r;
+      return { ip: null, country: null, countryCode: null };
+    }
+  }
+  return checkPublicIp();
+}
+
 // --- Proxy manual (per aplikasi, bukan VPN penuh) ---
 function proxyPartitions() {
-  const parts = ['persist:home', 'persist:toolbar'];
+  const parts = ['persist:home', 'persist:toolbar', CHATGPT_PARTITION];
   for (let i = 0; i < MAX_ACCOUNTS; i++) parts.push('persist:acc' + i);
   return parts;
 }
@@ -1884,6 +2188,26 @@ async function applyProxyToPartition(slot) {
   } catch (e) {}
 }
 
+async function applyProxyToChatgpt() {
+  const p = (settings.vpn && settings.vpn.proxy) || {};
+  try {
+    if (settings.chatgptVpn !== true) {
+      await session.fromPartition(CHATGPT_PARTITION).setProxy({ mode: 'direct' });
+    } else if (p.host && p.port) {
+      await session.fromPartition(CHATGPT_PARTITION).setProxy({ proxyRules: `${p.host}:${p.port}`, proxyBypassRules: '<local>' });
+    }
+  } catch (e) {}
+}
+
+async function setChatgptVpn(enabled) {
+  settings.chatgptVpn = enabled === true;
+  saveSettings(settings);
+  if (settings.vpn && settings.vpn.mode === 'proxy') await applyProxyToChatgpt();
+  else if (settings.vpn && settings.vpn.mode === 'urban') await applyUrbanToChatgpt();
+  broadcast();
+  return { ok: true, chatgptVpn: settings.chatgptVpn };
+}
+
 // Ubah toggle VPN satu akun (dari kartu di home.js). Bila mode VPN saat
 // ini = proxy, partisi akun itu langsung dipasang/dilepas proxy-nya;
 // di luar mode proxy hanya disimpan (toggle di UI di-disable + ada
@@ -1894,6 +2218,7 @@ async function setAccountVpn(slot, enabled) {
   acc.vpnProxy = enabled !== false;
   saveAccounts(accounts);
   if (settings.vpn && settings.vpn.mode === 'proxy') await applyProxyToPartition(slot);
+  else if (settings.vpn && settings.vpn.mode === 'urban') await applyUrbanToPartition(slot);
   broadcast();
   return { ok: true, account: pinPublic(acc) };
 }
@@ -1913,6 +2238,7 @@ async function applyProxy() {
   for (let i = 0; i < MAX_ACCOUNTS; i++) {
     await applyProxyToPartition(i);
   }
+  await applyProxyToChatgpt();
   // v1.0.0 accounts — END
   vpnState = { mode: 'proxy', status: 'connected', ip: null, country: null, countryCode: null, detail: null, serverHost: `${p.host}:${p.port}`, fallbackCountry: null };
   broadcast();
@@ -1920,6 +2246,7 @@ async function applyProxy() {
 }
 
 async function clearProxy() {
+  stopUrbanPoll();
   for (const part of proxyPartitions()) {
     try { await session.fromPartition(part).setProxy({ mode: 'system' }); } catch (e) {}
   }
@@ -1944,14 +2271,24 @@ async function setVpnMode(mode, countryCode) {
   if (mode === 'off') {
     if (vpnState.mode === 'openvpn') await disconnectOpenVpn();
     else if (vpnState.mode === 'warp') await disconnectWarp();
-    else if (vpnState.mode === 'proxy') await clearProxy();
+    else if (vpnState.mode === 'proxy' || vpnState.mode === 'urban') await clearProxy();
     settings.vpn.mode = 'off';
     saveSettings(settings);
     vpnState = { mode: 'off', status: 'off', ip: null, country: null, countryCode: null, detail: null, serverHost: null, fallbackCountry: null };
     broadcast();
     return { ok: true, vpn: vpnPublicState() };
   }
+  if (mode === 'urban') {
+    if (vpnState.mode === 'openvpn') await disconnectOpenVpn();
+    else if (vpnState.mode === 'warp') await disconnectWarp();
+    settings.vpn.mode = 'urban';
+    saveSettings(settings);
+    const r = await applyUrban();
+    startUrbanPoll();
+    return r;
+  }
   if (mode === 'openvpn') {
+    if (vpnState.mode === 'proxy' || vpnState.mode === 'urban') await clearProxy();
     const r = await connectOpenVpn(countryCode);
     if (r.ok) {
       settings.vpn.mode = 'openvpn';
@@ -1972,6 +2309,7 @@ async function setVpnMode(mode, countryCode) {
     return r;
   }
   if (mode === 'warp') {
+    if (vpnState.mode === 'proxy' || vpnState.mode === 'urban') await clearProxy();
     const r = await connectWarp();
     if (r.ok) {
       settings.vpn.mode = 'warp';
@@ -1988,6 +2326,7 @@ async function setVpnMode(mode, countryCode) {
     return r;
   }
   if (mode === 'proxy') {
+    stopUrbanPoll();
     const r = await applyProxy();
     if (r.ok) {
       settings.vpn.mode = 'proxy';
@@ -2021,6 +2360,11 @@ function openProtonApp() {
 async function refreshVpnStatusAtStartup() {
   try {
     const mode = settings.vpn && settings.vpn.mode;
+    if (mode === 'urban') {
+      await applyUrban();
+      startUrbanPoll();
+      return;
+    }
     if (mode === 'proxy') {
       await applyProxy();
       return;
@@ -2076,35 +2420,58 @@ app.on('login', (event, _webContents, _details, authInfo, callback) => {
         event.preventDefault();
         callback(p.username, vpnProxyPassword());
       }
+    } else if (settings.vpn && settings.vpn.mode === 'urban' && authInfo && authInfo.isProxy) {
+      event.preventDefault();
+      vpnState = { ...vpnState, mode: 'urban', status: 'error', detail: 'urbanAuthRequired' };
+      broadcast();
+      callback();
     }
   } catch (e) {}
 });
 
 // ---------- Ruang Kru: kirim pesan + relay otomatis ----------
-// Pesan room ditulis user dari tab Ruang Kru (pengirim = salah satu akun
-// yang terhubung). Relay otomatis (tiap 15 menit) mengantar pesan yang
-// masih 'queued' ke chat Muse tujuan — sebagai pesan user ber-tag
-// "[Room — dari <pengirim>]: ...". Relay manual = tombol Salin di tab
-// Room (Miss/Araz yang menempelkannya ke chat tujuan dengan tangan).
-// PENTING — batas jujur otomasi DOM (lihat juga room-store.js):
+// Pesan ditulis dari tab Ruang Kru. Relay otomatis langsung dicoba setelah
+// pesan diposting dan juga berjalan tiap 15 menit sebagai cadangan untuk
+// kiriman yang masih antre. Tab akun tujuan dibuka otomatis bila belum
+// terbuka, kecuali akun ber-PIN yang belum diverifikasi. Pesan diantar ke
+// chat yang sedang terbuka di tab itu sebagai pesan user ber-tag
+// "[Room — dari <pengirim>]: ...".
+//
 // muse.ai tidak punya API resmi untuk mengirim pesan dari luar, jadi
-// relay memakai otomasi DOM di webview akun tujuan (cari kolom ketik,
-// isi teks, tekan kirim). Bila Meta mengubah DOM muse.ai, selector bisa
-// tidak cocok — relay menandai 'failed' (bukan crash) dan pesan bisa
-// dicoba lagi dari tab Room. Relay hanya mengantar ke TAB AKUN YANG
-// SEDANG TERBUKA; akun yang tab-nya tertutup tetap 'queued' sampai
-// tab-nya dibuka. Pesan diantar ke chat yang SEDANG TERBUKA di tab itu
-// (bukan chat baru). Balasan ditangkap best-effort: snapshot balasan
-// asisten terakhir sebelum kirim, dibaca lagi ~30 detik sesudah kirim;
-// bila berubah, balasan itu ditempel ke pesan sebagai balasan relay.
-// Balasan bisa saja balasan untuk pesan lain yang diketik user di
-// sela-sela itu — ini batas yang didokumentasikan, bukan jaminan.
+// relay memakai otomasi DOM + input native Electron. Status delivered
+// hanya diberikan setelah composer kosong DAN pesan terbukti muncul di
+// halaman (atau jumlah pesan user bertambah). Draft composer yang sudah
+// terisi tidak pernah ditimpa. Halaman login/PIN/composer sibuk membuat
+// kiriman tetap queued dengan alasan jelas, bukan failed. Balasan ditangkap
+// best-effort setelah teks asisten terakhir berubah dan stabil pada dua
+// pembacaan; balasan bisa saja untuk pesan lain yang diketik user di sela
+// itu, jadi ini bukan jaminan atribusi.
 
-const ROOM_RELAY_INTERVAL_MS = 15 * 60 * 1000; // 15 menit (keputusan Araz 2026-12-04)
-const ROOM_RELAY_REPLY_WAIT_MS = 30000; // tunggu balasan asisten (best-effort)
-const ROOM_RELAY_REPLY_ATTEMPTS = 2; // coba tangkap balasan maks 2x
+const ROOM_RELAY_INTERVAL_MS = 15 * 60 * 1000;
+const ROOM_RELAY_REPLY_WAIT_MS = 15000;
+const ROOM_RELAY_REPLY_ATTEMPTS = 20;
+const ROOM_RELAY_COMPOSER_WAIT_MS = 30000;
+const ROOM_RELAY_VERIFY_WAIT_MS = 10000;
 let roomRelayRunning = false;
 let roomRelayTimer = null;
+let roomRelayKickTimer = null;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scheduleRoomRelay(delayMs) {
+  if (!settings.room || settings.room.relayEnabled === false) return;
+  if (roomRelayKickTimer) clearTimeout(roomRelayKickTimer);
+  roomRelayKickTimer = setTimeout(() => {
+    roomRelayKickTimer = null;
+    if (roomRelayRunning) {
+      scheduleRoomRelay(1000);
+      return;
+    }
+    roomRelayTick().catch(() => {});
+  }, Math.max(0, delayMs || 0));
+}
 
 function roomPost(fromSlot, target, text) {
   const acc = accounts.find(a => a.slot === Number(fromSlot));
@@ -2123,6 +2490,7 @@ function roomPost(fromSlot, target, text) {
   if (room.messages.length > roomStore.ROOM_MAX_MESSAGES) room.messages = room.messages.slice(-roomStore.ROOM_MAX_MESSAGES);
   saveRoom();
   broadcast();
+  scheduleRoomRelay(250);
   return { ok: true, message: msg };
 }
 
@@ -2135,77 +2503,222 @@ function roomPublic() {
   };
 }
 
-// Tangkap balasan relay (best-effort, tidak memblokir tick): baca balasan
-// asisten terakhir di tab tujuan; bila berbeda dari snapshot sebelum
-// kirim, tempel sebagai balasan. Maks 2 percobaan (30 dtk + 30 dtk).
-function scheduleRoomReplyCapture(messageId, targetSlot, beforeText, attempt) {
+async function execRoomScript(view, script) {
+  try {
+    const raw = await view.webContents.executeJavaScript(script);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function lastRoomReplyText(view) {
+  const j = await execRoomScript(view, roomStore.buildLastReplyScript());
+  return j && j.ok ? (j.text || '') : '';
+}
+
+// Tangkap balasan relay secara best-effort. Teks harus berubah dari snapshot
+// sebelum kirim dan sama pada dua pembacaan berurutan, supaya balasan yang
+// masih streaming tidak disimpan setengah jalan.
+function scheduleRoomReplyCapture(messageId, targetSlot, beforeText, attempt, lastSeen) {
+  const currentAttempt = attempt || 1;
   setTimeout(async () => {
     try {
       const msg = room.messages.find(m => m.id === messageId);
-      if (!msg) return; // pesan sudah dihapus
+      if (!msg) return;
       if (msg.replySeen && msg.replySeen[String(targetSlot)]) return;
       const view = accountViews.get(targetSlot);
       if (!view || view.webContents.isDestroyed()) return;
-      let raw = null;
-      try { raw = await view.webContents.executeJavaScript(roomStore.buildLastReplyScript()); } catch (e) { return; }
-      let j = null;
-      try { j = JSON.parse(raw); } catch (e) { return; }
-      if (!j || !j.ok || !j.text) {
-        if (attempt < ROOM_RELAY_REPLY_ATTEMPTS) scheduleRoomReplyCapture(messageId, targetSlot, beforeText, attempt + 1);
+      const text = await lastRoomReplyText(view);
+      if (!text || text === beforeText) {
+        if (currentAttempt < ROOM_RELAY_REPLY_ATTEMPTS) {
+          scheduleRoomReplyCapture(messageId, targetSlot, beforeText, currentAttempt + 1, '');
+        }
         return;
       }
-      if (j.text === beforeText) {
-        // Belum ada balasan baru — coba sekali lagi bila masih ada jatah.
-        if (attempt < ROOM_RELAY_REPLY_ATTEMPTS) scheduleRoomReplyCapture(messageId, targetSlot, beforeText, attempt + 1);
+      if (text !== lastSeen) {
+        if (currentAttempt < ROOM_RELAY_REPLY_ATTEMPTS) {
+          scheduleRoomReplyCapture(messageId, targetSlot, beforeText, currentAttempt + 1, text);
+        }
         return;
       }
       const acc = accounts.find(a => a.slot === targetSlot);
-      const reply = roomStore.applyReply(room, messageId, targetSlot, (acc && acc.name) || ('Akun ' + (targetSlot + 1)), j.text);
+      const reply = roomStore.applyReply(room, messageId, targetSlot, (acc && acc.name) || ('Akun ' + (targetSlot + 1)), text);
       if (reply) { saveRoom(); broadcast(); }
     } catch (e) {}
   }, ROOM_RELAY_REPLY_WAIT_MS);
 }
 
-// Satu tick relay: pilih kiriman jatuh tempo -> lewati yang tab-nya tidak
-// terbuka -> kirim ke webview tujuan. Tidak pernah melempar keluar;
-// tiap kiriman gagal ditandai 'failed' dan dilaporkan di ringkasan.
+function ensureRoomTargetView(slot) {
+  const acc = accounts.find(a => a.slot === slot);
+  if (!acc) return { ok: false, waiting: 'waiting-composer' };
+  let view = accountViews.get(slot);
+  if (view && view.webContents.isDestroyed()) {
+    accountViews.delete(slot);
+    view = null;
+  }
+  if (!view && pinHas(acc) && !unlockedSlots.has(slot)) {
+    return { ok: false, waiting: 'waiting-pin' };
+  }
+  if (!view) {
+    if (!win) return { ok: false, waiting: 'waiting-composer' };
+    view = createAccountView(slot);
+    layout();
+    broadcast();
+  }
+  return { ok: true, view };
+}
+
+async function waitForRoomProbe(view, tagged) {
+  const started = Date.now();
+  let probe = null;
+  while (Date.now() - started < ROOM_RELAY_COMPOSER_WAIT_MS) {
+    if (!view || view.webContents.isDestroyed()) break;
+    probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
+    if (probe && probe.composerFound) return probe;
+    const elapsed = Date.now() - started;
+    if (probe && probe.host && probe.host !== 'muse.ai' && probe.host !== 'about:blank' && elapsed > 3000) {
+      return probe;
+    }
+    await sleep(500);
+  }
+  return probe;
+}
+
+function roomWaitingReason(probe) {
+  if (!probe) return 'waiting-composer';
+  if (probe.host === 'accounts.google.com' || probe.loginLikely) return 'waiting-login';
+  if (probe.host && probe.host !== 'muse.ai') return 'waiting-login';
+  return 'waiting-composer';
+}
+
+async function deliverRoomMessage(item) {
+  const msg = item.message;
+  const slot = item.slot;
+  const senderName = msg.fromName || ('Akun ' + (msg.fromSlot + 1));
+  const tagged = roomStore.roomTag(senderName, msg.text);
+
+  const ensured = ensureRoomTargetView(slot);
+  if (!ensured.ok) {
+    roomStore.markDelivery(msg, slot, 'queued', ensured.waiting);
+    saveRoom();
+    broadcast();
+    return { status: 'waiting', reason: ensured.waiting };
+  }
+
+  const view = ensured.view;
+  let probe = await waitForRoomProbe(view, tagged);
+  if (!probe || !probe.composerFound) {
+    const reason = roomWaitingReason(probe);
+    roomStore.markDelivery(msg, slot, 'queued', reason);
+    saveRoom();
+    broadcast();
+    return { status: 'waiting', reason };
+  }
+
+  const beforeReply = await lastRoomReplyText(view);
+  const beforeUserCount = Number(probe.userCount) || 0;
+  const composerText = String(probe.composerText || '');
+
+  // Anti-duplikat untuk retry: bila pesan ber-tag yang sama sudah tampil di
+  // chat dan composer tidak sedang memuatnya, jangan kirim ulang.
+  if (probe.alreadyInPage && composerText.trim() !== tagged.trim()) {
+    roomStore.markDelivery(msg, slot, 'delivered');
+    saveRoom();
+    broadcast();
+    scheduleRoomReplyCapture(msg.id, slot, beforeReply, 1, '');
+    return { status: 'delivered' };
+  }
+
+  if (composerText.trim() && composerText.trim() !== tagged.trim()) {
+    roomStore.markDelivery(msg, slot, 'queued', 'composer-busy');
+    saveRoom();
+    broadcast();
+    return { status: 'waiting', reason: 'composer-busy' };
+  }
+
+  if (composerText !== tagged) {
+    await execRoomScript(view, roomStore.buildRelayFocusScript());
+    try {
+      view.webContents.focus();
+      await view.webContents.insertText(tagged);
+    } catch (e) {}
+    await sleep(300);
+    probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
+    if (!probe || String(probe.composerText || '') !== tagged) {
+      await execRoomScript(view, roomStore.buildRelaySetTextScript(tagged));
+      await sleep(300);
+      probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
+    }
+    if (!probe || String(probe.composerText || '') !== tagged) {
+      roomStore.markDelivery(msg, slot, 'failed', 'composer-set-failed');
+      saveRoom();
+      broadcast();
+      return { status: 'failed', reason: 'composer-set-failed' };
+    }
+  }
+
+  const clicked = await execRoomScript(view, roomStore.buildRelayClickSendScript());
+  if (!clicked || !clicked.ok) {
+    try {
+      view.webContents.focus();
+      view.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return', modifiers: [] });
+      view.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return', modifiers: [] });
+    } catch (e) {}
+  }
+
+  const verifyStarted = Date.now();
+  let lastProbe = null;
+  while (Date.now() - verifyStarted < ROOM_RELAY_VERIFY_WAIT_MS) {
+    await sleep(500);
+    if (view.webContents.isDestroyed()) break;
+    lastProbe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
+    if (!lastProbe) continue;
+    const composerEmpty = !String(lastProbe.composerText || '').trim();
+    const appeared = !!lastProbe.alreadyInPage || (Number(lastProbe.userCount) || 0) > beforeUserCount;
+    if (composerEmpty && appeared) {
+      roomStore.markDelivery(msg, slot, 'delivered');
+      saveRoom();
+      broadcast();
+      scheduleRoomReplyCapture(msg.id, slot, beforeReply, 1, '');
+      return { status: 'delivered' };
+    }
+  }
+
+  const reason = lastProbe && !String(lastProbe.composerText || '').trim()
+    ? 'send-unverified'
+    : 'send-failed';
+  roomStore.markDelivery(msg, slot, 'failed', reason);
+  saveRoom();
+  broadcast();
+  return { status: 'failed', reason };
+}
+
 async function roomRelayTick() {
   if (roomRelayRunning) return { ok: false, errorKey: 'roomRelayBusy' };
   roomRelayRunning = true;
-  const summary = { checked: 0, delivered: 0, failed: 0, skippedNoTab: 0, replies: 0 };
+  const summary = {
+    checked: 0,
+    delivered: 0,
+    failed: 0,
+    skippedPin: 0,
+    skippedWaiting: 0,
+    skippedNoTab: 0,
+    replies: 0,
+  };
   try {
-    if (!settings.room || settings.room.relayEnabled === false) return { ok: true, ...summary, relayOff: true };
+    if (!settings.room || settings.room.relayEnabled === false) {
+      return { ok: true, ...summary, relayOff: true };
+    }
     const due = roomStore.selectDueDeliveries(room, accounts, (slot) => roomRelayEnabledFor(slot));
-    const { toDeliver, skippedNoTab } = roomStore.classifyDue(due, [...accountViews.keys()]);
-    summary.skippedNoTab = skippedNoTab.length;
-    for (const item of toDeliver) {
+    for (const item of due) {
       summary.checked++;
-      const view = accountViews.get(item.slot);
-      if (!view || view.webContents.isDestroyed()) { summary.skippedNoTab++; continue; }
-      const msg = item.message;
-      const senderName = msg.fromName || ('Akun ' + (msg.fromSlot + 1));
-      const tagged = roomStore.roomTag(senderName, msg.text);
-      // Snapshot balasan terakhir SEBELUM kirim (pembanding balasan baru).
-      let before = '';
-      try {
-        const raw0 = await view.webContents.executeJavaScript(roomStore.buildLastReplyScript());
-        const j0 = JSON.parse(raw0);
-        if (j0 && j0.ok) before = j0.text || '';
-      } catch (e) {}
-      let sent = { ok: false, error: 'exec-failed' };
-      try {
-        const raw = await view.webContents.executeJavaScript(roomStore.buildRelaySendScript(tagged));
-        sent = JSON.parse(raw);
-      } catch (e) { sent = { ok: false, error: 'exec-failed' }; }
-      if (sent && sent.ok) {
-        roomStore.markDelivery(msg, item.slot, 'delivered');
-        summary.delivered++;
-        scheduleRoomReplyCapture(msg.id, item.slot, before, 1);
-      } else {
-        roomStore.markDelivery(msg, item.slot, 'failed', (sent && sent.error) || 'send-failed');
-        summary.failed++;
-      }
-      saveRoom();
+      const result = await deliverRoomMessage(item);
+      if (result.status === 'delivered') summary.delivered++;
+      else if (result.status === 'failed') summary.failed++;
+      else if (result.reason === 'waiting-pin') summary.skippedPin++;
+      else summary.skippedWaiting++;
     }
     broadcast();
     return { ok: true, ...summary };
@@ -2566,13 +3079,14 @@ function createWindow() {
 // Dipulihkan v0.3.0-fix: tombol nav di toolbar + handler IPC 'muse:nav'
 // sempat terbuang saat penulisan ulang; fungsi aslinya bernama nav.
 function nav(action) {
-  const view = active === 'home' ? null : accountViews.get(active);
+  const view = active === 'chatgpt' ? chatgptView
+    : (active === 'home' || active === 'room') ? null : accountViews.get(active);
   if (!view) return { ok: false };
   const wc = view.webContents;
   if (action === 'back' && wc.canGoBack()) wc.goBack();
   else if (action === 'forward' && wc.canGoForward()) wc.goForward();
   else if (action === 'reload') wc.reload();
-  else if (action === 'home') wc.loadURL(MUSE_URL);
+  else if (action === 'home') wc.loadURL(active === 'chatgpt' ? CHATGPT_URL : MUSE_URL);
   return { ok: true };
 }
 
@@ -2585,9 +3099,9 @@ app.whenReady().then(() => {
   broadcast();
   pollLiveData();
   setInterval(pollLiveData, 20000);
-  // Ruang Kru: relay otomatis tiap 15 menit (manual + otomatis, keputusan
-  // Araz 2026-12-04). Tick pertama 15 menit setelah aplikasi dibuka;
-  // tombol "Relay sekarang" di tab Room menjalankan tick langsung.
+  // Ruang Kru: relay langsung setelah post, tick awal untuk antrean lama,
+  // lalu cadangan berkala tiap 15 menit.
+  scheduleRoomRelay(10000);
   roomRelayTimer = setInterval(() => { roomRelayTick().catch(() => {}); }, ROOM_RELAY_INTERVAL_MS);
   refreshVpnStatusAtStartup();
   // v0.3.3: cek update diam-diam sekali saat dibuka (hanya beri tahu
@@ -2611,6 +3125,8 @@ ipcMain.handle('muse:remove-custom-avatar', (_e, slot) => removeCustomAvatar(slo
 ipcMain.handle('muse:custom-avatar-data', (_e, slot) => customAvatarDataUrl(slot)); // v1.0.0 avatar: data URL untuk renderer
 ipcMain.handle('muse:refresh-quota', (_e, slot) => refreshQuota(slot));
 ipcMain.handle('muse:go-home', () => { showHome(); return { ok: true }; });
+ipcMain.handle('muse:go-chatgpt', () => showChatgpt());
+ipcMain.handle('muse:set-chatgpt-vpn', (_e, enabled) => setChatgptVpn(enabled));
 ipcMain.handle('muse:nav', (_e, action) => nav(action));
 ipcMain.handle('muse:set-language', (_e, lang) => {
   settings.language = lang === 'en' ? 'en' : 'id';
@@ -2648,9 +3164,14 @@ ipcMain.handle('muse:vpn-get-countries', async () => {
 });
 ipcMain.handle('muse:vpn-set-proxy', (_e, proxy) => setVpnProxy(proxy));
 ipcMain.handle('muse:vpn-check-ip', async () => {
-  const ip = await checkPublicIp();
+  const ip = await checkPublicIpForMode();
+  if (ip && ip.ip && (settings.vpn.mode === 'urban' || settings.vpn.mode === 'proxy')) {
+    vpnState = { ...vpnState, ip: ip.ip, country: ip.country || vpnState.country, countryCode: ip.countryCode || vpnState.countryCode };
+    broadcast();
+  }
   return { ok: true, ...ip };
 });
+ipcMain.handle('muse:vpn-open-urban', () => openUrbanExtension());
 ipcMain.handle('muse:vpn-open-proton', () => openProtonApp());
 
 // Ruang Kru.
@@ -2672,6 +3193,7 @@ ipcMain.handle('muse:room-relay-toggle', (_e, enabled) => {
   settings.room.relayEnabled = !!enabled;
   saveSettings(settings);
   broadcast();
+  if (settings.room.relayEnabled) scheduleRoomRelay(250);
   return { ok: true, relayEnabled: settings.room.relayEnabled };
 });
 ipcMain.handle('muse:room-relay-account', (_e, slot, enabled) => {
@@ -2679,12 +3201,14 @@ ipcMain.handle('muse:room-relay-account', (_e, slot, enabled) => {
   settings.room.perAccount[String(Number(slot))] = !!enabled;
   saveSettings(settings);
   broadcast();
+  if (enabled) scheduleRoomRelay(250);
   return { ok: true };
 });
-ipcMain.handle('muse:room-retry', (_e, messageId) => {
+ipcMain.handle('muse:room-retry', async (_e, messageId) => {
   const n = roomStore.resetFailedDeliveries(room, messageId);
   if (n > 0) { saveRoom(); broadcast(); }
-  return { ok: true, retried: n };
+  const relay = n > 0 ? await roomRelayTick() : null;
+  return { ok: true, retried: n, relay };
 });
 
 // v0.3.3: PIN pengunci per akun (verifikasi HANYA di main).

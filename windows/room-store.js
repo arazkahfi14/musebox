@@ -86,20 +86,6 @@ function selectDueDeliveries(room, accounts, relayEnabledFor) {
   return due;
 }
 
-// Pisahkan kiriman jatuh tempo berdasarkan apakah tab akunnya sedang
-// terbuka. Yang tab-nya tidak ada TETAP 'queued' (bukan gagal) — relay
-// akan mencoba lagi di tick berikutnya.
-function classifyDue(due, openSlots) {
-  const open = new Set(openSlots || []);
-  const toDeliver = [];
-  const skippedNoTab = [];
-  for (const item of due) {
-    if (open.has(item.slot)) toDeliver.push(item);
-    else skippedNoTab.push(item);
-  }
-  return { toDeliver, skippedNoTab };
-}
-
 // Tandai hasil kirim satu target.
 function markDelivery(message, slot, status, error) {
   const d = { status, at: Date.now() };
@@ -174,85 +160,192 @@ function roomTag(senderName, text) {
 }
 
 // --- Otomasi DOM di webview muse.ai (FRAGILE — baca dengan saksama) ---
-// muse.ai TIDAK punya API resmi untuk mengirim pesan dari luar, jadi
-// satu-satunya jalan relay adalah otomasi DOM: cari kolom ketik, isi
-// teks, tekan kirim. Bila Meta mengubah DOM muse.ai, selector di bawah
-// bisa tidak lagi cocok — relay menandai 'failed' (bukan crash), dan
-// perbaikan = perbarui daftar selector ini saja.
-// Aturan defensif: coba BEBERAPA selector (jangan asumsi satu), jangan
-// pernah melempar keluar (selalu kembalikan string JSON), dan jangan
-// ulangi pengiriman dalam satu eksekusi.
-function buildRelaySendScript(taggedText) {
-  return `(function(){try{
-    var TEXT = ${JSON.stringify(taggedText)};
-    function visible(el){ try{ return !!el && el.offsetParent !== null; }catch(e){ return false; } }
-    function findInput(){
-      var cands = [
+// muse.ai TIDAK punya API resmi untuk mengirim pesan dari luar. Relay
+// memakai probe DOM untuk menemukan composer/tombol kirim, input native
+// Electron untuk mengetik, lalu probe lagi untuk membuktikan pesan benar-
+// benar terkirim. Skrip di bawah tidak pernah mengklaim sukses hanya karena
+// tombol diklik atau Enter disintesis. Bila Meta mengubah DOM muse.ai,
+// perbarui selector/scoring di helper ini saja.
+function relayDomHelpers() {
+  return `
+    function normalizeText(value) {
+      return String(value || '').replace(/\s+/g, ' ').trim();
+    }
+    function elementText(el) {
+      if (!el) return '';
+      if (typeof el.value === 'string') return el.value;
+      return el.innerText || el.textContent || '';
+    }
+    function elementLabel(el) {
+      return [
+        el.getAttribute && el.getAttribute('aria-label'),
+        el.getAttribute && el.getAttribute('title'),
+        el.getAttribute && el.getAttribute('data-testid'),
+        el.getAttribute && el.getAttribute('placeholder'),
+        el.innerText || el.textContent || ''
+      ].join(' ').toLowerCase();
+    }
+    function rectScore(el) {
+      try {
+        var r = el.getBoundingClientRect();
+        return r && r.width > 0 && r.height > 0 ? 20 : 0;
+      } catch (e) { return 0; }
+    }
+    function findComposer() {
+      var selectors = [
         'textarea[data-testid*="composer" i]',
-        'textarea[placeholder]',
         '[contenteditable="true"][data-testid*="composer" i]',
+        'textarea[placeholder]',
         '[contenteditable="true"][role="textbox"]',
         '[contenteditable="true"]',
         'textarea',
         '[role="textbox"]'
       ];
-      for (var i = 0; i < cands.length; i++) {
-        try {
-          var els = document.querySelectorAll(cands[i]);
-          for (var j = 0; j < els.length; j++) {
-            var el = els[j];
-            if (visible(el) || el === document.activeElement) return el;
-          }
-        } catch (e) {}
+      var seen = [];
+      var best = null;
+      var bestScore = -1;
+      for (var i = 0; i < selectors.length; i++) {
+        var els = [];
+        try { els = document.querySelectorAll(selectors[i]); } catch (e) {}
+        for (var j = 0; j < els.length; j++) {
+          var el = els[j];
+          if (seen.indexOf(el) >= 0) continue;
+          seen.push(el);
+          var tag = (el.tagName || '').toUpperCase();
+          var type = String(el.getAttribute && el.getAttribute('type') || '').toLowerCase();
+          if (el.disabled || el.readOnly) continue;
+          if (tag === 'INPUT' && ['password', 'email', 'search', 'hidden'].indexOf(type) >= 0) continue;
+          if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') continue;
+          var label = elementLabel(el);
+          var score = rectScore(el);
+          if (label.indexOf('composer') >= 0) score += 50;
+          if (/message|pesan|chat|ask|tulis|ketik/.test(label)) score += 30;
+          if (el.isContentEditable) score += 10;
+          if (tag === 'TEXTAREA') score += 10;
+          try {
+            var r = el.getBoundingClientRect();
+            if (r && r.top > window.innerHeight * 0.45) score += 5;
+          } catch (e) {}
+          if (score > bestScore) { best = el; bestScore = score; }
+        }
       }
-      return null;
+      return best;
     }
-    var input = findInput();
-    if (!input) return JSON.stringify({ ok: false, error: 'no-input' });
-    try { input.focus(); } catch (e) {}
-    var isTextarea = (input.tagName || '').toUpperCase() === 'TEXTAREA';
-    var isEditable = !!input.isContentEditable;
-    try {
-      if (isTextarea && typeof window !== 'undefined' && window.HTMLTextAreaElement) {
-        var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-        setter.call(input, TEXT);
-      } else if (isEditable) {
-        var done = false;
-        try { done = document.execCommand('insertText', false, TEXT); } catch (e) {}
-        if (!done) { try { input.textContent = TEXT; } catch (e2) {} }
-      } else {
-        try { input.value = TEXT; } catch (e3) {}
+    function findSendButton() {
+      var buttons = [];
+      try { buttons = document.querySelectorAll('button'); } catch (e) {}
+      var best = null;
+      var bestScore = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        var label = elementLabel(b);
+        if (/stop|cancel|batal|voice|microphone|mic|attach|upload|lampiran/.test(label)) continue;
+        var score = rectScore(b);
+        if (/send|kirim/.test(label)) score += 50;
+        if (String(b.getAttribute && b.getAttribute('type') || '').toLowerCase() === 'submit') score += 20;
+        if (score > bestScore && score >= 20) { best = b; bestScore = score; }
       }
+      return best;
+    }
+    function userMessages() {
+      try {
+        return document.querySelectorAll('[aria-label*="User message" i], [data-testid*="user-message" i], [data-message-author-role="user"]');
+      } catch (e) { return []; }
+    }
+  `;
+}
+
+function buildRelayProbeScript(taggedText) {
+  return `(function(){try{
+    var TEXT = ${JSON.stringify(taggedText)};
+    ${relayDomHelpers()}
+    var composer = findComposer();
+    var send = findSendButton();
+    var users = userMessages();
+    var bodyText = '';
+    try { bodyText = normalizeText(document.body && document.body.innerText).slice(0, 300000); } catch (e) {}
+    var title = document.title || '';
+    var loginLikely = /sign in|log in|login|masuk/i.test(title + ' ' + bodyText.slice(0, 5000));
+    return JSON.stringify({
+      ok: true,
+      url: location.href,
+      host: location.hostname || '',
+      title: title,
+      composerFound: !!composer,
+      composerText: composer ? elementText(composer) : '',
+      sendFound: !!send,
+      sendDisabled: !!(send && send.disabled),
+      alreadyInPage: !!TEXT && bodyText.indexOf(normalizeText(TEXT)) >= 0,
+      userCount: users.length || 0,
+      lastUserText: users.length ? normalizeText(elementText(users[users.length - 1])).slice(0, 2000) : '',
+      loginLikely: loginLikely
+    });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+function buildRelayFocusScript() {
+  return `(function(){try{
+    ${relayDomHelpers()}
+    var composer = findComposer();
+    if (!composer) return JSON.stringify({ ok: false, error: 'no-input' });
+    composer.focus();
+    try {
+      if (typeof composer.setSelectionRange === 'function') {
+        var len = String(composer.value || '').length;
+        composer.setSelectionRange(len, len);
+      } else if (composer.isContentEditable && window.getSelection && document.createRange) {
+        var range = document.createRange();
+        range.selectNodeContents(composer);
+        range.collapse(false);
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    } catch (e) {}
+    return JSON.stringify({ ok: true, composerText: elementText(composer) });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+function buildRelaySetTextScript(taggedText) {
+  return `(function(){try{
+    var TEXT = ${JSON.stringify(taggedText)};
+    ${relayDomHelpers()}
+    var composer = findComposer();
+    if (!composer) return JSON.stringify({ ok: false, error: 'no-input' });
+    composer.focus();
+    var tag = (composer.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' && window.HTMLTextAreaElement) {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(composer, TEXT);
+    } else if (composer.isContentEditable) {
+      var inserted = false;
+      try {
+        document.execCommand('selectAll', false, null);
+        inserted = document.execCommand('insertText', false, TEXT);
+      } catch (e) {}
+      if (!inserted) composer.textContent = TEXT;
+    } else {
+      composer.value = TEXT;
+    }
+    try {
+      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: TEXT }));
     } catch (e) {
-      try { input.value = TEXT; } catch (e4) { return JSON.stringify({ ok: false, error: 'set-text-failed' }); }
+      try { composer.dispatchEvent(new Event('input', { bubbles: true })); } catch (e2) {}
     }
-    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
-    try { input.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
-    function findSendBtn(){
-      var cands = [
-        'button[data-testid*="send" i]',
-        'button[aria-label*="send" i]',
-        'button[type="submit"]'
-      ];
-      for (var i = 0; i < cands.length; i++) {
-        try {
-          var els = document.querySelectorAll(cands[i]);
-          for (var j = 0; j < els.length; j++) {
-            var b = els[j];
-            if (!b.disabled && visible(b)) return b;
-          }
-        } catch (e) {}
-      }
-      return null;
-    }
-    var btn = findSendBtn();
-    if (btn) { try { btn.click(); } catch (e) {} return JSON.stringify({ ok: true, via: 'button' }); }
-    try {
-      input.focus();
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
-      return JSON.stringify({ ok: true, via: 'enter' });
-    } catch (e) { return JSON.stringify({ ok: false, error: 'submit-failed' }); }
-  }catch(e){ return JSON.stringify({ ok: false, error: 'exception:' + String((e && e.message) || e) }); }})();`;
+    try { composer.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+    return JSON.stringify({ ok: true, composerText: elementText(composer) });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+function buildRelayClickSendScript() {
+  return `(function(){try{
+    ${relayDomHelpers()}
+    var send = findSendButton();
+    if (!send) return JSON.stringify({ ok: false, error: 'no-send-button' });
+    if (send.disabled) return JSON.stringify({ ok: false, error: 'send-disabled' });
+    send.click();
+    return JSON.stringify({ ok: true, via: 'button' });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
 }
 
 // Baca balasan asisten TERAKHIR di halaman (selector yang sama dipakai
@@ -277,12 +370,14 @@ module.exports = {
   createRoomMessage,
   initDeliveries,
   selectDueDeliveries,
-  classifyDue,
   markDelivery,
   resetFailedDeliveries,
   applyReply,
   roomSummary,
   roomTag,
-  buildRelaySendScript,
+  buildRelayProbeScript,
+  buildRelayFocusScript,
+  buildRelaySetTextScript,
+  buildRelayClickSendScript,
   buildLastReplyScript,
 };

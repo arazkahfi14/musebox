@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('muse', {
   closeTab: (slot) => ipcRenderer.invoke('muse:close-tab', slot),
   removeAccount: (slot) => ipcRenderer.invoke('muse:remove-account', slot),
   goHome: () => ipcRenderer.invoke('muse:go-home'),
+  goChatgpt: () => ipcRenderer.invoke('muse:go-chatgpt'),
+  setChatgptVpn: (enabled) => ipcRenderer.invoke('muse:set-chatgpt-vpn', enabled),
   nav: (action) => ipcRenderer.invoke('muse:nav', action),
   confirm: (message, buttons) => ipcRenderer.invoke('muse:confirm', message, buttons),
   setLanguage: (lang) => ipcRenderer.invoke('muse:set-language', lang),
@@ -36,6 +38,7 @@ contextBridge.exposeInMainWorld('muse', {
   vpnSetProxy: (proxy) => ipcRenderer.invoke('muse:vpn-set-proxy', proxy),
   vpnCheckIp: () => ipcRenderer.invoke('muse:vpn-check-ip'),
   vpnOpenProton: () => ipcRenderer.invoke('muse:vpn-open-proton'),
+  vpnOpenUrban: () => ipcRenderer.invoke('muse:vpn-open-urban'),
 
   // Ruang Kru: tab Room + relay manual/otomatis.
   goRoom: () => ipcRenderer.invoke('muse:go-room'),
