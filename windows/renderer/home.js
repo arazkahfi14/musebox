@@ -1,4 +1,4 @@
-let state = { accounts: [], openSlots: [], active: 'home', settings: { language: 'id' }, version: '1.0.1', dataDir: '', portable: true, update: { checked: false, hasUpdate: false }, vpn: { mode: 'off', status: 'off', ip: null, country: null, countryCode: null, detail: null, serverHost: null, step: null, selectedCountry: 'US', countries: [], proxyHost: '', proxyPort: '', proxyUsername: '', proxyHasPassword: false, fallbackCountry: null } };
+let state = { accounts: [], openSlots: [], active: 'home', settings: { language: 'id', chatgptVpn: false }, version: '1.0.2', dataDir: '', portable: true, update: { checked: false, hasUpdate: false }, vpn: { mode: 'off', status: 'off', ip: null, country: null, countryCode: null, detail: null, serverHost: null, step: null, selectedCountry: 'US', countries: [], proxyHost: '', proxyPort: '', proxyUsername: '', proxyHasPassword: false, fallbackCountry: null, urbanInstalled: false, urbanConnected: false, urbanBrowser: null, urbanEndpoint: null } };
 
 // v1.0.0 avatar — BEGIN
 // Daftar avatar chibi Mugiwara — HARUS sama dengan MUGIWARA_AVATARS /
@@ -45,6 +45,18 @@ function trimPct(v) {
 
 // v0.3.0: satu baris kuota ringkas, contoh:
 // "Pro • Mingguan 42% • reset 7 Des • Tambahan 10% terpakai • Approval (2) • sync 21.30"
+function formatResetAt(q) {
+  const at = Number(q && q.weeklyResetAt);
+  if (Number.isFinite(at) && at > 0) {
+    try {
+      return new Date(at).toLocaleString(L('dateLocale'), {
+        weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+      });
+    } catch (e) {}
+  }
+  return (q && q.weeklyResetText) || '';
+}
+
 function formatQuota(acc) {
   const q = acc.quota;
   if (!q) return '';
@@ -52,7 +64,8 @@ function formatQuota(acc) {
   if (q.planName) parts.push(q.planName);
   if (typeof q.weeklyUsedPercent === 'number' && q.weeklyUsedPercent >= 0) {
     let w = L('quotaWeekly') + ' ' + trimPct(q.weeklyUsedPercent) + '%';
-    if (q.weeklyResetText) w += ' • ' + L('quotaResets') + ' ' + q.weeklyResetText;
+    const resetAt = formatResetAt(q);
+    if (resetAt) w += ' • ' + L('quotaResets') + ' ' + resetAt;
     parts.push(w);
   }
   if (typeof q.additionalUsedPercent === 'number' && q.additionalUsedPercent >= 0) {
@@ -104,7 +117,7 @@ function render() {
   document.getElementById('tagline').textContent = L('tagline');
   document.getElementById('open-all').textContent = L('openAll');
   document.getElementById('section-title').textContent = L('chooseAccount');
-  document.getElementById('foot').textContent = L('versionLine', state.version || '1.0.1');
+  document.getElementById('foot').textContent = L('versionLine', state.version || '1.0.2');
   addName.placeholder = L('addPlaceholder');
   if (addJobdesk) addJobdesk.placeholder = L('jobdeskPlaceholder');
   const personaHint = document.getElementById('add-persona-hint');
@@ -195,8 +208,10 @@ function render() {
     const vpnMode = (state.vpn && state.vpn.mode) || 'off';
     const vpnOn = acc.vpnProxy !== false;
     let vpnToggle = '';
-    if (vpnMode === 'proxy') {
-      vpnToggle = `<span class="vpn-toggle ${vpnOn ? 'on' : 'off'}" title="${esc(L('vpnPerAccountToggleTitle'))}" aria-label="${esc(L('vpnPerAccountToggleTitle'))}">🔀 ${esc(vpnOn ? L('vpnProxyOn') : L('vpnProxyOff'))}</span>`;
+    if (vpnMode === 'proxy' || vpnMode === 'urban') {
+      const onKey = vpnMode === 'urban' ? 'vpnUrbanOn' : 'vpnProxyOn';
+      const offKey = vpnMode === 'urban' ? 'vpnUrbanOff' : 'vpnProxyOff';
+      vpnToggle = `<span class="vpn-toggle ${vpnOn ? 'on' : 'off'}" title="${esc(L('vpnPerAccountToggleTitle'))}" aria-label="${esc(L('vpnPerAccountToggleTitle'))}">🔀 ${esc(vpnOn ? L(onKey) : L(offKey))}</span>`;
     } else if (vpnMode === 'openvpn' || vpnMode === 'warp') {
       vpnToggle = `<span class="vpn-toggle disabled" title="${esc(L('vpnPerAccountGlobal'))}">🔀 ${esc(L('vpnPerAccountLabel'))} · ${esc(L('vpnGlobalShort'))}</span>`;
     } else {
@@ -276,7 +291,7 @@ function render() {
       // mode proxy toggle di-disable — klik diabaikan.
       if (e.target.classList.contains('vpn-toggle')) {
         e.stopPropagation();
-        if ((state.vpn && state.vpn.mode) !== 'proxy') return;
+        if (!state.vpn || (state.vpn.mode !== 'proxy' && state.vpn.mode !== 'urban')) return;
         window.muse.setAccountVpn(acc.slot, acc.vpnProxy === false);
         return;
       }
@@ -331,9 +346,17 @@ function applySettingsTexts() {
   setText('vpn-country-label', 'vpnCountryLabel');
   setText('vpn-check-ip', 'vpnCheckIp');
   setText('vpn-proton', 'vpnProton');
+  setText('vpn-open-urban', 'vpnOpenUrban');
   setText('vpn-cancel', 'vpnCancel'); // v0.3.5: tombol Batalkan saat connecting.
   setText('vpn-proxy-save', 'vpnProxySave');
   setText('vpn-note', 'vpnNote');
+  setText('chatgpt-vpn-label', 'chatgptVpnLabel');
+  setText('chatgpt-vpn-note', 'chatgptVpnNote');
+  setText('chatgpt-vpn-off', 'chatgptVpnOff');
+  setText('chatgpt-vpn-on', 'chatgptVpnOn');
+  const chatgptVpn = !!(state.settings && state.settings.chatgptVpn);
+  document.getElementById('chatgpt-vpn-off').setAttribute('aria-pressed', chatgptVpn ? 'false' : 'true');
+  document.getElementById('chatgpt-vpn-on').setAttribute('aria-pressed', chatgptVpn ? 'true' : 'false');
   // v0.3.3: label-label bagian Update + data lama.
   setText('update-label', 'updTitle');
   setText('update-check', 'updCheck');
@@ -389,6 +412,9 @@ const VPN_ERROR_KEYS = {
   vpnServersUnreachable: 'vpnErrServersUnreachable', // v1.0.0 vpn: semua server gagal health-check.
   proxyIncomplete: 'vpnErrProxyIncomplete',
   protonMissing: 'vpnErrProtonMissing',
+  urbanMissing: 'vpnErrUrbanMissing',
+  urbanNotConnected: 'vpnErrUrbanNotConnected',
+  urbanAuthRequired: 'vpnErrUrbanAuthRequired',
   vpnBadMode: 'vpnErrBadMode',
   'vpn-wrong-country': 'vpnErrWrongCountry',
   'vpn-not-us': 'vpnErrWrongCountry',
@@ -419,6 +445,9 @@ function vpnStatusText(v) {
     return stepKey ? L(stepKey) : L('vpnConnecting');
   }
   if (v.status === 'connected') {
+    if (v.mode === 'urban') {
+      return L('vpnUrbanConnected', v.urbanBrowser || 'Chrome/Edge') + (v.ip ? ' · ' + v.ip : '');
+    }
     const where = v.country ? v.country : (v.countryCode || '');
     return L('vpnConnected', where || 'VPN') + (v.ip ? ' · ' + v.ip : '');
   }
@@ -455,7 +484,7 @@ function renderVpn() {
     }
   }
   // v1.0.0 vpn — END
-  const modes = { off: 'vpn-off', openvpn: 'vpn-openvpn', warp: 'vpn-warp', proxy: 'vpn-proxy' };
+  const modes = { off: 'vpn-off', openvpn: 'vpn-openvpn', warp: 'vpn-warp', proxy: 'vpn-proxy', urban: 'vpn-urban' };
   for (const [mode, id] of Object.entries(modes)) {
     const btn = document.getElementById(id);
     if (btn) {
@@ -543,6 +572,7 @@ document.getElementById('vpn-off').addEventListener('click', () => vpnSetMode('o
 document.getElementById('vpn-cancel').addEventListener('click', () => vpnSetMode('off'));
 document.getElementById('vpn-openvpn').addEventListener('click', () => vpnSetMode('openvpn'));
 document.getElementById('vpn-warp').addEventListener('click', () => vpnSetMode('warp'));
+document.getElementById('vpn-urban').addEventListener('click', () => vpnSetMode('urban'));
 document.getElementById('vpn-proxy').addEventListener('click', async () => {
   // Pilih mode proxy dulu (tanpa connect) supaya form-nya tampil;
   // connect terjadi saat "Simpan & pakai proxy" ditekan.
@@ -575,6 +605,12 @@ document.getElementById('vpn-check-ip').addEventListener('click', async () => {
 });
 document.getElementById('vpn-proton').addEventListener('click', async () => {
   const r = await window.muse.vpnOpenProton();
+  if (!r.ok && r.errorKey) vpnShowError(r.errorKey);
+});
+document.getElementById('chatgpt-vpn-off').addEventListener('click', async () => { await window.muse.setChatgptVpn(false); });
+document.getElementById('chatgpt-vpn-on').addEventListener('click', async () => { await window.muse.setChatgptVpn(true); });
+document.getElementById('vpn-open-urban').addEventListener('click', async () => {
+  const r = await window.muse.vpnOpenUrban();
   if (!r.ok && r.errorKey) vpnShowError(r.errorKey);
 });
 
@@ -1120,12 +1156,27 @@ function renderRoomAccountToggles() {
   }
 }
 
+function roomDeliveryReason(error) {
+  const keys = {
+    'waiting-pin': 'roomWaitingPin',
+    'waiting-login': 'roomWaitingLogin',
+    'waiting-composer': 'roomWaitingComposer',
+    'composer-busy': 'roomComposerBusy',
+    'composer-set-failed': 'roomSendFailed',
+    'send-unverified': 'roomSendUnverified',
+    'send-failed': 'roomSendFailed',
+  };
+  return keys[error] ? L(keys[error]) : L('roomSendFailed');
+}
+
 function roomDeliveryChip(slot, d) {
   const statusKey = d.status === 'delivered' ? 'roomStatusDelivered'
     : d.status === 'failed' ? 'roomStatusFailed' : 'roomStatusQueued';
   const cls = d.status === 'delivered' ? 'delivered' : d.status === 'failed' ? 'failed' : 'queued';
   let html = `<span class="room-delivery ${cls}"><span class="room-delivery-name">${esc(roomAccountName(slot))}</span>: ${esc(L(statusKey))}`;
-  if (d.status === 'failed' && d.error) html += ` <span class="room-delivery-err">(${esc(d.error)})</span>`;
+  if (d.error && d.status !== 'delivered') {
+    html += ` <span class="room-delivery-err">(${esc(roomDeliveryReason(d.error))})</span>`;
+  }
   return html + '</span>';
 }
 
@@ -1224,7 +1275,14 @@ function renderRoomList() {
       retryBtn.addEventListener('click', async () => {
         const r = await window.muse.roomRetry(msg.id);
         const st = document.getElementById('room-status');
-        if (st) st.textContent = (r && r.ok) ? L('roomRetried', r.retried || 0) : L('roomRelayFailed');
+        if (st) {
+          if (r && r.ok && r.relay && r.relay.ok && !r.relay.relayOff) {
+            const waiting = (r.relay.skippedPin || 0) + (r.relay.skippedWaiting || 0);
+            st.textContent = L('roomRelayDone', r.relay.delivered || 0, r.relay.failed || 0, waiting);
+          } else {
+            st.textContent = (r && r.ok) ? L('roomRetried', r.retried || 0) : L('roomRelayFailed');
+          }
+        }
         refreshRoom();
       });
       actions.appendChild(retryBtn);
@@ -1268,7 +1326,7 @@ document.getElementById('room-relay-now').addEventListener('click', async () => 
     if (!r) st.textContent = L('roomRelayFailed');
     else if (!r.ok) st.textContent = L(r.errorKey || 'roomRelayFailed');
     else if (r.relayOff) st.textContent = L('roomRelayOff');
-    else st.textContent = L('roomRelayDone', r.delivered || 0, r.failed || 0, r.skippedNoTab || 0);
+    else st.textContent = L('roomRelayDone', r.delivered || 0, r.failed || 0, (r.skippedPin || 0) + (r.skippedWaiting || 0));
   }
   refreshRoom();
 });

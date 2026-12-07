@@ -12,7 +12,7 @@ function render() {
   document.documentElement.lang = lang();
 
   // v1.0.0 room — BEGIN: tab Room bukan tab akun — tombol nav mati di Room.
-  const onAccount = state.active !== 'home' && state.active !== 'room';
+  const onAccount = state.active !== 'home' && state.active !== 'room'; // termasuk tab ChatGPT
   // v1.0.0 room — END
 
   // v0.3.0-fix: tombol navigasi dipulihkan (sempat terbuang saat tulis ulang).
@@ -37,6 +37,8 @@ function render() {
     let label = 'VPN: ' + L('vpnOffShort');
     let cls = 'vpn-btn off';
     if (v.status === 'connecting') { label = 'VPN: …'; cls = 'vpn-btn connecting'; }
+    else if (v.mode === 'urban' && v.status === 'connected') { label = 'Urban ✓'; cls = 'vpn-btn on'; }
+    else if (v.mode === 'urban' && v.status === 'error') { label = 'Urban !'; cls = 'vpn-btn error'; }
     else if (v.status === 'connected' && v.countryCode === 'US') { label = 'VPN: USA ✓'; cls = 'vpn-btn us'; }
     else if (v.status === 'connected') { label = 'VPN: ' + (v.countryCode || v.country || '✓'); cls = 'vpn-btn on'; }
     else if (v.status === 'error') { label = 'VPN: !'; cls = 'vpn-btn error'; }
@@ -63,6 +65,13 @@ function render() {
   roomTab.addEventListener('click', () => window.muse.goRoom());
   tabsEl.appendChild(roomTab);
   // v1.0.0 room — END
+
+  // Tab khusus ChatGPT (bukan akun Muse): satu tab tetap, sesi sendiri.
+  const chatgptTab = document.createElement('button');
+  chatgptTab.className = 'tab' + (state.active === 'chatgpt' ? ' active' : '');
+  chatgptTab.innerHTML = '<span class="dot" style="background:#10a37f"></span><span class="tname">' + esc(L('chatgptTitle')) + '</span>';
+  chatgptTab.addEventListener('click', () => window.muse.goChatgpt());
+  tabsEl.appendChild(chatgptTab);
 
   for (const slot of state.openSlots) {
     const acc = state.accounts.find(a => a.slot === slot);

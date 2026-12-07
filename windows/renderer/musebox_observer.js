@@ -130,6 +130,7 @@
             planName: null,
             weeklyUsedPercent: -1,
             weeklyResetText: null,
+            weeklyResetAt: null,
             additionalUsedPercent: -1,
             additionalLeftText: null,
             additionalPermanent: false
@@ -137,8 +138,11 @@
         if (!sub || typeof sub !== 'object') return out;
         var usage = sub.usage || {};
         if (typeof usage.percentUsed === 'number') out.weeklyUsedPercent = usage.percentUsed;
-        if (typeof usage.resetsAt === 'number') out.weeklyResetText = fmtDate(usage.resetsAt * 1000);
-        if (typeof sub.statusSubtitle === 'string') {
+        if (typeof usage.resetsAt === 'number') {
+            out.weeklyResetAt = usage.resetsAt * 1000;
+            out.weeklyResetText = fmtDate(out.weeklyResetAt);
+        }
+        if (typeof sub.statusSubtitle === 'string' && !out.weeklyResetAt) {
             var sm = sub.statusSubtitle.match(/resets?\s+on\s+(.+)/i);
             out.weeklyResetText = sm ? sm[1].trim() : sub.statusSubtitle;
         }
@@ -237,6 +241,7 @@
                 planName: null,
                 weeklyUsedPercent: -1,
                 weeklyResetText: null,
+                weeklyResetAt: null,
                 additionalUsedPercent: -1,
                 additionalLeftText: null,
                 additionalPermanent: false
