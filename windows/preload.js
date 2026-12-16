@@ -58,6 +58,15 @@ contextBridge.exposeInMainWorld('muse', {
   removePin: (slot, pin) => ipcRenderer.invoke('muse:remove-pin', slot, pin),
   verifyPin: (slot, pin) => ipcRenderer.invoke('muse:verify-pin', slot, pin),
 
+  // v1.0.3: kuota manual per akun + notebook bersama + backup
+  // konfigurasi terenkripsi berpassword (dialog file di main;
+  // password hanya lewat, tidak disimpan).
+  setQuotaManual: (slot, remainingPercent) => ipcRenderer.invoke('muse:set-quota-manual', slot, remainingPercent),
+  notebookGet: () => ipcRenderer.invoke('muse:notebook-get'),
+  notebookSet: (text) => ipcRenderer.invoke('muse:notebook-set', text),
+  backupExport: (password) => ipcRenderer.invoke('muse:backup-export', password),
+  backupImport: (password) => ipcRenderer.invoke('muse:backup-import', password),
+
   // v0.3.3: update in-place + impor data lama + restart.
   checkUpdate: () => ipcRenderer.invoke('muse:check-update'),
   applyUpdate: () => ipcRenderer.invoke('muse:apply-update'),

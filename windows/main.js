@@ -1,4 +1,20 @@
-// MuseCrew — Desktop (Windows) v1.0.2
+// MuseCrew — Desktop (Windows) v1.0.3
+//
+// v1.0.3:
+//   - Urban/Proxy SATU akun: migrasi sekali jalan (flag
+//     settings.v103SingleProxyMigrated) mematikan SEMUA vpnProxy +
+//     chatgptVpn saat pertama jalan v1.0.3 (akun lama dulu default
+//     vpnProxy=true semua — risiko semua akun ikut satu proxy).
+//     Sesudahnya menyalakan satu akun (atau tab ChatGPT) otomatis
+//     mematikan yang lain; akun baru default vpnProxy=false; slot
+//     tanpa akun = direct.
+//   - Kuota manual per akun (acc.quotaManual) + notebook bersama
+//     (notebook.md di folder data) + backup konfigurasi terenkripsi
+//     berpassword (AES-256-GCM + scrypt; TANPA cookie/sesi/PIN/
+//     password proxy). UI kuota ringkas/smart switch/sortir/shortcut
+//     ada di renderer/home.js.
+//   - Ruang Kru @mention/mode review DITUNDA ke v1.0.4; relay yang
+//     sudah jalan tidak disentuh.
 // Satu jendela, satu tab per akun Muse + satu tab khusus ChatGPT.
 // Tiap akun Muse dan tab ChatGPT memakai partisi sesi sendiri.
 // Wrapper desktop untuk muse.ai dan chatgpt.com.
@@ -90,10 +106,10 @@
 //     basis ini (milik repo, bukan patch set) dan TIDAK diubah.
 //   - VPN per-akun (JUJUR): OpenVPN/WARP itu saklar GLOBAL sistem —
 //     semua akun kena, tidak bisa dipilih per akun. Yang BISA dipilih
-//     per akun hanya mode PROXY (session.setProxy per partisi):
-//     akun dengan vpnProxy=true ikut proxy, vpnProxy=false langsung
-//     (direct, tanpa proxy). Toggle di kartu di-disable di luar mode
-//     proxy (lihat home.js + i18n vpnPerAccountGlobal).
+//     per akun hanya mode PROXY/Urban (session.setProxy per partisi).
+//     Sejak v1.0.3 hanya SATU pemilik proxy (satu akun vpnProxy=true
+//     ATAU tab ChatGPT); sisanya direct. Toggle di kartu di-disable
+//     di luar mode proxy/urban (lihat home.js + i18n).
 //   - Nomor versi kini 1.0.0 (dinaikkan koordinator saat integrasi).
 // v1.0.0 accounts — END
 //
@@ -168,6 +184,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFile, spawn } = require('child_process');
+const crypto = require('crypto'); // v1.0.3: backup terenkripsi (AES-256-GCM + scrypt, bawaan Node).
 const net = require('net'); // v1.0.0 vpn — BEGIN: dipakai health-check TCP server VPN Gate (lihat checkServerHealth). // v1.0.0 vpn — END
 const roomStore = require('./room-store'); // Ruang Kru: logika murni (tanpa Electron)
 
@@ -560,16 +577,18 @@ function loadAccounts() {
   try {
     const list = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
     if (!Array.isArray(list)) return [];
-    // v1.0.0 accounts — BEGIN: akun lama (pra-v1.0.0) tidak punya field
-    // vpnProxy — beri default (vpnProxy ikut proxy). Field `email` lama
-    // (v1.0.0) ditoleransi apa adanya (tidak dihapus, tidak dipakai):
-    // v1.0.1 tidak pernah menampilkan atau meminta email.
+    // v1.0.3: vpnProxy hanya true bila TERSIMPAN true — akun lama
+    // tanpa field ini TIDAK lagi dianggap ikut proxy (dulu default
+    // true untuk semua = risiko utama yang diperbaiki v1.0.3).
+    // Migrasi sekali jalan di bawah (setelah accounts+settings
+    // dimuat) mematikan semua toggle pada jalan pertama v1.0.3.
+    // Field `email` lama (v1.0.0) tetap ditoleransi apa adanya
+    // (tidak dihapus, tidak dipakai/ditampilkan).
     for (const a of list) {
       if (a && typeof a === 'object') {
-        if (a.vpnProxy !== false) a.vpnProxy = true;
+        a.vpnProxy = a.vpnProxy === true;
       }
     }
-    // v1.0.0 accounts — END
     return list;
   } catch { return []; }
 }
@@ -596,6 +615,8 @@ function loadSettings() {
     return {
       language: s.language === 'en' ? 'en' : 'id',
       chatgptVpn: s.chatgptVpn === true,
+      // v1.0.3: flag migrasi single-proxy (lihat blok migrasi di bawah).
+      v103SingleProxyMigrated: s.v103SingleProxyMigrated === true,
       vpn: {
         ...vpnDefaults,
         ...(s.vpn || {}),
@@ -607,7 +628,7 @@ function loadSettings() {
         perAccount: { ...((s.room && s.room.perAccount) || {}) },
       },
     };
-  } catch { return { language: 'id', chatgptVpn: false, vpn: defaultVpnSettings(), room: defaultRoomSettings() }; }
+  } catch { return { language: 'id', chatgptVpn: false, v103SingleProxyMigrated: false, vpn: defaultVpnSettings(), room: defaultRoomSettings() }; }
 }
 
 function saveSettings(s) {
@@ -668,6 +689,37 @@ let avatarNormalized = false;
 for (const a of accounts) { if (normalizeAvatar(a)) avatarNormalized = true; }
 if (avatarNormalized) saveAccounts(accounts);
 // v1.0.0 avatar — END
+
+// v1.0.3 single-proxy — BEGIN (logika murni, dites di test-v103.js):
+// Tepat SATU pemilik proxy Urban/manual pada satu waktu: satu akun
+// Muse ATAU tab ChatGPT, tidak pernah lebih. keepSlot = slot akun
+// yang boleh menyala; null = semua akun mati (ChatGPT yang menyala,
+// atau migrasi). Mengembalikan true bila ada akun yang berubah.
+function applySingleProxyChoice(list, keepSlot) {
+  let changed = false;
+  for (const a of list || []) {
+    if (!a || typeof a !== 'object') continue;
+    const want = keepSlot !== null && keepSlot !== undefined && a.slot === keepSlot;
+    if ((a.vpnProxy === true) !== want) changed = true;
+    a.vpnProxy = want;
+  }
+  return changed;
+}
+// v1.0.3 single-proxy — END
+
+// v1.0.3: migrasi sekali jalan — jalan pertama v1.0.3 mematikan
+// SEMUA vpnProxy + chatgptVpn lalu menyimpan flag-nya, supaya tidak
+// ada akun yang diam-diam ikut proxy warisan default lama. Data
+// akun/sesi lain tidak disentuh. User menyalakan ulang SATU akun
+// yang memang diinginkan lewat toggle di kartu.
+if (!settings.v103SingleProxyMigrated) {
+  applySingleProxyChoice(accounts, null);
+  settings.chatgptVpn = false;
+  settings.v103SingleProxyMigrated = true;
+  saveAccounts(accounts);
+  saveSettings(settings);
+  console.log('[muse] v1.0.3 migrasi single-proxy: semua toggle Urban/Proxy dimatikan (nyalakan satu akun yang diinginkan).');
+}
 let active = 'home'; // 'home' | 'room' | 'chatgpt' | nomor slot
 
 // v0.3.3: slot yang PIN-nya sudah diverifikasi di sesi ini (tidak
@@ -1027,10 +1079,9 @@ function addAccount(name, jobdesk) {
     slot,
     name: clean,
     jobdesk: (jobdesk || '').trim().slice(0, 120),
-    // v1.0.0 accounts — BEGIN: toggle VPN per-akun
-    // (default true = akun ini ikut proxy bila mode VPN = proxy).
-    vpnProxy: true,
-    // v1.0.0 accounts — END
+    // v1.0.3: akun baru default TIDAK ikut Urban/Proxy (single-proxy:
+    // hanya satu akun yang boleh menyala, dipilih manual oleh user).
+    vpnProxy: false,
     color: colorForName(clean),
     avatar: avatarForName(clean), // v1.0.0 avatar: auto-match nama -> chibi Mugiwara
     avatarCustom: '', // v1.0.0 avatar: gambar upload sendiri ('' = tidak ada)
@@ -2042,7 +2093,9 @@ async function applyUrbanToPartition(slot) {
   const acc = accounts.find(a => a.slot === slot);
   try {
     const ses = session.fromPartition(partitionFor(slot));
-    if (acc && acc.vpnProxy === false) {
+    // v1.0.3 single-proxy: HANYA akun vpnProxy===true yang dapat
+    // proxy Urban; akun lain DAN slot tanpa akun = direct.
+    if (!acc || acc.vpnProxy !== true) {
       await ses.setProxy({ mode: 'direct' });
     } else if (urbanProxyState.config) {
       await ses.setProxy(urbanProxyState.config);
@@ -2142,7 +2195,7 @@ async function fetchIpJsonViaSession(ses, url, parse) {
 async function checkPublicIpForMode() {
   const mode = settings.vpn && settings.vpn.mode;
   if (mode === 'urban' || mode === 'proxy') {
-    const acc = accounts.find(a => a.vpnProxy !== false);
+    const acc = accounts.find(a => a.vpnProxy === true); // v1.0.3 single-proxy
     if (acc || settings.chatgptVpn === true) {
       const ses = session.fromPartition(acc ? partitionFor(acc.slot) : CHATGPT_PARTITION);
       let r = await fetchIpJsonViaSession(ses, IP_CHECK_URL, (j) => ({
@@ -2169,23 +2222,34 @@ function proxyPartitions() {
   return parts;
 }
 
-// v1.0.0 accounts — BEGIN: proxy PER AKUN (satu-satunya pilihan VPN yang
-// bisa beda per akun — OpenVPN/WARP itu saklar global sistem, semua akun
-// kena; lihat catatan di kepala file).
-//   - Akun dengan vpnProxy === false -> partisi itu DIRECT (tanpa proxy).
-//   - Akun lain (vpnProxy true, termasuk akun lama yang dinormalisasi
-//     di loadAccounts) -> ikut proxy manual.
-//   - Slot tanpa akun -> ikut proxy (akun baru default vpnProxy=true).
+// Proxy PER AKUN (satu-satunya pilihan VPN yang bisa beda per akun —
+// OpenVPN/WARP itu saklar global sistem, semua akun kena).
+// v1.0.3 single-proxy:
+//   - HANYA akun vpnProxy === true -> ikut proxy manual.
+//   - Akun lain DAN slot tanpa akun -> DIRECT (tanpa proxy).
 async function applyProxyToPartition(slot) {
   const acc = accounts.find(a => a.slot === slot);
   const p = (settings.vpn && settings.vpn.proxy) || {};
   try {
-    if (acc && acc.vpnProxy === false) {
-      await session.fromPartition(partitionFor(slot)).setProxy({ mode: 'direct' });
-    } else if (p.host && p.port) {
+    if (acc && acc.vpnProxy === true && p.host && p.port) {
       await session.fromPartition(partitionFor(slot)).setProxy({ proxyRules: `${p.host}:${p.port}`, proxyBypassRules: '<local>' });
+    } else {
+      await session.fromPartition(partitionFor(slot)).setProxy({ mode: 'direct' });
     }
   } catch (e) {}
+}
+
+// v1.0.3: terapkan ulang pilihan single-proxy ke SEMUA partisi akun
+// + ChatGPT (dipakai setelah toggle berubah, supaya akun yang baru
+// dimatikan langsung direct dan yang dinyalakan langsung berproxy).
+async function reapplyPerAccountProxy() {
+  const mode = settings.vpn && settings.vpn.mode;
+  if (mode === 'urban') {
+    await applyUrban(); // deteksi ulang + semua partisi + ChatGPT
+  } else if (mode === 'proxy') {
+    for (let i = 0; i < MAX_ACCOUNTS; i++) await applyProxyToPartition(i);
+    await applyProxyToChatgpt();
+  }
 }
 
 async function applyProxyToChatgpt() {
@@ -2201,28 +2265,38 @@ async function applyProxyToChatgpt() {
 
 async function setChatgptVpn(enabled) {
   settings.chatgptVpn = enabled === true;
+  // v1.0.3 single-proxy: ChatGPT menyala = semua akun Muse mati.
+  if (settings.chatgptVpn) {
+    applySingleProxyChoice(accounts, null);
+    saveAccounts(accounts);
+  }
   saveSettings(settings);
-  if (settings.vpn && settings.vpn.mode === 'proxy') await applyProxyToChatgpt();
-  else if (settings.vpn && settings.vpn.mode === 'urban') await applyUrbanToChatgpt();
+  await reapplyPerAccountProxy();
   broadcast();
   return { ok: true, chatgptVpn: settings.chatgptVpn };
 }
 
-// Ubah toggle VPN satu akun (dari kartu di home.js). Bila mode VPN saat
-// ini = proxy, partisi akun itu langsung dipasang/dilepas proxy-nya;
-// di luar mode proxy hanya disimpan (toggle di UI di-disable + ada
-// catatan bahwa OpenVPN/WARP berlaku global).
+// Ubah toggle Urban/Proxy satu akun (dari kartu di home.js).
+// v1.0.3 single-proxy: menyalakan satu akun mematikan akun lain +
+// tab ChatGPT, lalu pilihan diterapkan ulang ke semua partisi.
+// Mematikan akun yang menyala = tidak ada pemilik proxy.
+// Di luar mode urban/proxy pilihan hanya disimpan (toggle di UI
+// di-disable + catatan OpenVPN/WARP berlaku global).
 async function setAccountVpn(slot, enabled) {
   const acc = accounts.find(a => a.slot === slot);
   if (!acc) return { ok: false, errorKey: 'accountNotFound' };
-  acc.vpnProxy = enabled !== false;
+  if (enabled === true) {
+    applySingleProxyChoice(accounts, slot);
+    settings.chatgptVpn = false;
+    saveSettings(settings);
+  } else {
+    acc.vpnProxy = false;
+  }
   saveAccounts(accounts);
-  if (settings.vpn && settings.vpn.mode === 'proxy') await applyProxyToPartition(slot);
-  else if (settings.vpn && settings.vpn.mode === 'urban') await applyUrbanToPartition(slot);
+  await reapplyPerAccountProxy();
   broadcast();
   return { ok: true, account: pinPublic(acc) };
 }
-// v1.0.0 accounts — END
 
 async function applyProxy() {
   const p = (settings.vpn && settings.vpn.proxy) || {};
@@ -2233,13 +2307,12 @@ async function applyProxy() {
       await session.fromPartition(part).setProxy({ proxyRules: rules, proxyBypassRules: '<local>' });
     } catch (e) {}
   }
-  // v1.0.0 accounts — BEGIN: partisi akun dipasang per akun (bukan
-  // semua sekaligus) — akun vpnProxy=false dapat direct.
+  // v1.0.3 single-proxy: partisi akun dipasang per akun — hanya
+  // vpnProxy===true yang berproxy, sisanya direct.
   for (let i = 0; i < MAX_ACCOUNTS; i++) {
     await applyProxyToPartition(i);
   }
   await applyProxyToChatgpt();
-  // v1.0.0 accounts — END
   vpnState = { mode: 'proxy', status: 'connected', ip: null, country: null, countryCode: null, detail: null, serverHost: `${p.host}:${p.port}`, fallbackCountry: null };
   broadcast();
   return { ok: true, vpn: vpnPublicState() };
@@ -3021,6 +3094,263 @@ async function importOldData() {
   return { ok: true, imported: count, needsRestart: true };
 }
 
+// ---------- v1.0.3: kuota manual per akun ----------
+// Input manual sisa kuota mingguan (%) dari kartu, untuk akun yang
+// kuota observer-nya belum/tidak terbaca. Disimpan di accounts.json
+// sebagai acc.quotaManual = { remainingPercent, at }. Renderer
+// (smart switch + bar) memakai nilai manual hanya bila `at` lebih
+// baru dari quotaAt observer; kosongkan (null) = kembali otomatis.
+function setQuotaManual(slot, remainingPercent) {
+  const acc = accounts.find(a => a.slot === slot);
+  if (!acc) return { ok: false, errorKey: 'accountNotFound' };
+  if (remainingPercent === null || remainingPercent === undefined || remainingPercent === '') {
+    delete acc.quotaManual;
+  } else {
+    const v = Number(remainingPercent);
+    if (!Number.isFinite(v) || v < 0 || v > 100) return { ok: false, errorKey: 'quotaManualInvalid' };
+    acc.quotaManual = { remainingPercent: Math.round(v * 10) / 10, at: Date.now() };
+  }
+  saveAccounts(accounts);
+  broadcast();
+  return { ok: true, account: pinPublic(acc) };
+}
+
+// ---------- v1.0.3: notebook bersama ----------
+// Satu file markdown lokal (notebook.md di folder data) untuk catatan
+// bersama kru. Teks apa adanya — tanpa render markdown kompleks.
+const notebookPath = () => path.join(app.getPath('userData'), 'notebook.md');
+const NOTEBOOK_MAX_CHARS = 1000000;
+
+function getNotebook() {
+  try {
+    return { ok: true, text: fs.readFileSync(notebookPath(), 'utf8') };
+  } catch (e) {
+    return { ok: true, text: '' }; // belum ada file = notebook kosong
+  }
+}
+
+function setNotebook(text) {
+  const clean = String(text == null ? '' : text).slice(0, NOTEBOOK_MAX_CHARS);
+  try {
+    fs.mkdirSync(path.dirname(notebookPath()), { recursive: true });
+    fs.writeFileSync(notebookPath(), clean, 'utf8');
+    return { ok: true, savedAt: Date.now() };
+  } catch (e) {
+    return { ok: false, errorKey: 'notebookFailed' };
+  }
+}
+
+// ---------- v1.0.3: backup konfigurasi terenkripsi berpassword ----------
+// Isi HANYA konfigurasi: accounts (tanpa pinEnc/pinPlain/email lama),
+// settings (tanpa password proxy), notebook, room settings.
+// TANPA cookie/sesi partisi — login tidak ikut berpindah.
+// Enkripsi AES-256-GCM, kunci dari password via scrypt (crypto
+// bawaan Node). Password diminta modal renderer, tidak pernah
+// disimpan. Format file JSON:
+//   { magic, version, salt, iv, tag, data }  (salt/iv/tag/data base64)
+// v1.0.3 backup-crypto — BEGIN (murni, dites di test-v103.js)
+const BACKUP_MAGIC = 'MUSECREW-BACKUP';
+const BACKUP_VERSION = 1;
+
+function encryptBackupPayload(payload, password) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(String(password), salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  return {
+    magic: BACKUP_MAGIC,
+    version: BACKUP_VERSION,
+    salt: salt.toString('base64'),
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64'),
+  };
+}
+
+// Mengembalikan payload, atau null bila magic/versi tidak cocok,
+// file rusak, atau password salah (tag GCM gagal diverifikasi).
+function decryptBackupFile(fileObj, password) {
+  try {
+    if (!fileObj || fileObj.magic !== BACKUP_MAGIC || fileObj.version !== BACKUP_VERSION) return null;
+    const salt = Buffer.from(String(fileObj.salt || ''), 'base64');
+    const iv = Buffer.from(String(fileObj.iv || ''), 'base64');
+    const tag = Buffer.from(String(fileObj.tag || ''), 'base64');
+    const data = Buffer.from(String(fileObj.data || ''), 'base64');
+    if (!salt.length || !iv.length || !tag.length || !data.length) return null;
+    const key = crypto.scryptSync(String(password), salt, 32, { N: 16384, r: 8, p: 1 });
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    const payload = JSON.parse(plain);
+    return (payload && typeof payload === 'object') ? payload : null;
+  } catch (e) {
+    return null;
+  }
+}
+// v1.0.3 backup-crypto — END
+
+function backupPayload() {
+  const vpn = settings.vpn || defaultVpnSettings();
+  const proxy = vpn.proxy || {};
+  return {
+    app: 'MuseCrew',
+    backupVersion: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    accounts: accounts.map(a => {
+      const out = { ...a };
+      delete out.pinEnc;
+      delete out.pinPlain;
+      delete out.email; // field lama, tidak dipakai — tidak ikut backup
+      return out;
+    }),
+    settings: {
+      language: settings.language,
+      chatgptVpn: settings.chatgptVpn === true,
+      vpn: {
+        mode: vpn.mode || 'off',
+        country: vpn.country || 'US',
+        // Password proxy TIDAK ikut backup (passwordEnc/passwordPlain).
+        proxy: { host: proxy.host || '', port: proxy.port || '', username: proxy.username || '' },
+      },
+      room: { ...(settings.room || defaultRoomSettings()) },
+    },
+    notebook: getNotebook().text,
+    room: { ...(settings.room || defaultRoomSettings()) },
+  };
+}
+
+async function exportBackup(password) {
+  if (typeof password !== 'string' || password.length < 4) {
+    return { ok: false, errorKey: 'backupPasswordTooShort' };
+  }
+  const stamp = new Date().toISOString().slice(0, 10);
+  const opts = {
+    title: 'Export backup MuseCrew',
+    defaultPath: `musecrew-backup-${stamp}.json`,
+    filters: [{ name: 'MuseCrew backup', extensions: ['json'] }],
+  };
+  let picked;
+  try {
+    picked = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  } catch (e) { return { ok: false, errorKey: 'backupFailed' }; }
+  if (!picked || picked.canceled || !picked.filePath) return { ok: false, cancelled: true };
+  try {
+    const fileObj = encryptBackupPayload(backupPayload(), password);
+    fs.writeFileSync(picked.filePath, JSON.stringify(fileObj, null, 2), 'utf8');
+    return { ok: true, path: picked.filePath };
+  } catch (e) {
+    return { ok: false, errorKey: 'backupFailed' };
+  }
+}
+
+// Sanitasi akun hasil import: whitelist field konfigurasi saja
+// (PIN/email/field asing dibuang), slot unik 0..MAX-1, dan aturan
+// single-proxy ditegakkan (hanya vpnProxy=true pertama yang hidup).
+function sanitizeImportedAccounts(list) {
+  const out = [];
+  const usedSlots = new Set();
+  let proxyTaken = false;
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const slot = Number(raw.slot);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_ACCOUNTS || usedSlots.has(slot)) continue;
+    usedSlots.add(slot);
+    const name = String(raw.name || '').trim().slice(0, 24) || `Akun ${slot + 1}`;
+    let vpnProxy = raw.vpnProxy === true && !proxyTaken;
+    if (vpnProxy) proxyTaken = true;
+    const acc = {
+      slot,
+      name,
+      jobdesk: String(raw.jobdesk || '').trim().slice(0, 120),
+      vpnProxy,
+      color: typeof raw.color === 'string' && raw.color ? raw.color : colorForName(name),
+      avatar: typeof raw.avatar === 'string' ? raw.avatar : '',
+      avatarCustom: typeof raw.avatarCustom === 'string' ? raw.avatarCustom : '',
+      createdAt: Number(raw.createdAt) || Date.now(),
+      lastOpened: Number(raw.lastOpened) || null,
+    };
+    const qm = raw.quotaManual;
+    if (qm && Number.isFinite(Number(qm.remainingPercent))
+      && Number(qm.remainingPercent) >= 0 && Number(qm.remainingPercent) <= 100) {
+      acc.quotaManual = { remainingPercent: Number(qm.remainingPercent), at: Number(qm.at) || Date.now() };
+    }
+    normalizeAvatar(acc); // avatarCustom yang filenya tidak ada dibersihkan
+    out.push(acc);
+  }
+  return out;
+}
+
+async function importBackup(password) {
+  if (typeof password !== 'string' || !password) {
+    return { ok: false, errorKey: 'backupPasswordTooShort' };
+  }
+  const opts = {
+    title: 'Import backup MuseCrew',
+    properties: ['openFile'],
+    filters: [{ name: 'MuseCrew backup', extensions: ['json'] }],
+  };
+  let picked;
+  try {
+    picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  } catch (e) { return { ok: false, errorKey: 'backupFailed' }; }
+  if (!picked || picked.canceled || !picked.filePaths || !picked.filePaths.length) {
+    return { ok: false, cancelled: true };
+  }
+  let fileObj = null;
+  try {
+    fileObj = JSON.parse(fs.readFileSync(picked.filePaths[0], 'utf8'));
+  } catch (e) { return { ok: false, errorKey: 'backupInvalidFile' }; }
+  if (!fileObj || fileObj.magic !== BACKUP_MAGIC || fileObj.version !== BACKUP_VERSION) {
+    return { ok: false, errorKey: 'backupInvalidFile' };
+  }
+  const payload = decryptBackupFile(fileObj, password);
+  if (!payload || !Array.isArray(payload.accounts) || !payload.settings || typeof payload.settings !== 'object') {
+    return { ok: false, errorKey: 'backupWrongPassword' };
+  }
+
+  // Ganti konfigurasi; sesi partisi (cookie/login) TIDAK disentuh.
+  accounts = sanitizeImportedAccounts(payload.accounts);
+  const anyProxyAccount = accounts.some(a => a.vpnProxy === true);
+  const imp = payload.settings;
+  const impVpn = (imp.vpn && typeof imp.vpn === 'object') ? imp.vpn : {};
+  const impProxy = (impVpn.proxy && typeof impVpn.proxy === 'object') ? impVpn.proxy : {};
+  const localProxy = (settings.vpn && settings.vpn.proxy) || {};
+  const roomSettings = (payload.room && typeof payload.room === 'object')
+    ? payload.room
+    : ((imp.room && typeof imp.room === 'object') ? imp.room : defaultRoomSettings());
+  settings = {
+    language: imp.language === 'en' ? 'en' : 'id',
+    // Single-proxy: akun berproxy menang, ChatGPT mati.
+    chatgptVpn: !anyProxyAccount && imp.chatgptVpn === true,
+    v103SingleProxyMigrated: true, // config import sudah single-proxy
+    vpn: {
+      mode: ['off', 'openvpn', 'warp', 'proxy', 'urban'].includes(impVpn.mode) ? impVpn.mode : 'off',
+      country: String(impVpn.country || 'US').slice(0, 8),
+      proxy: {
+        host: String(impProxy.host || '').trim(),
+        port: String(impProxy.port || '').trim(),
+        username: String(impProxy.username || '').trim(),
+        // Password proxy tidak ada di backup — pertahankan yang lokal
+        // supaya proxy yang sudah terpasang tidak kehilangan password.
+        passwordEnc: localProxy.passwordEnc || '',
+        passwordPlain: localProxy.passwordPlain || '',
+      },
+    },
+    room: {
+      relayEnabled: roomSettings.relayEnabled !== false,
+      perAccount: { ...((roomSettings.perAccount && typeof roomSettings.perAccount === 'object') ? roomSettings.perAccount : {}) },
+    },
+  };
+  saveAccounts(accounts);
+  saveSettings(settings);
+  setNotebook(typeof payload.notebook === 'string' ? payload.notebook : '');
+  unlockedSlots.clear(); // PIN tidak ikut backup — status buka lama tidak berlaku
+  await reapplyPerAccountProxy();
+  broadcast();
+  return { ok: true, imported: accounts.length };
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -3216,6 +3546,13 @@ ipcMain.handle('muse:set-pin', (_e, slot, pin, pinBy) => setPin(slot, pin, pinBy
 ipcMain.handle('muse:change-pin', (_e, slot, oldPin, newPin, pinBy) => changePin(slot, oldPin, newPin, pinBy));
 ipcMain.handle('muse:remove-pin', (_e, slot, pin) => removePin(slot, pin));
 ipcMain.handle('muse:verify-pin', (_e, slot, pin) => verifyPin(slot, pin));
+
+// v1.0.3: kuota manual + notebook bersama + backup terenkripsi.
+ipcMain.handle('muse:set-quota-manual', (_e, slot, remainingPercent) => setQuotaManual(slot, remainingPercent));
+ipcMain.handle('muse:notebook-get', () => getNotebook());
+ipcMain.handle('muse:notebook-set', (_e, text) => setNotebook(text));
+ipcMain.handle('muse:backup-export', (_e, password) => exportBackup(password));
+ipcMain.handle('muse:backup-import', (_e, password) => importBackup(password));
 
 // v0.3.3: update in-place + impor data lama + restart.
 ipcMain.handle('muse:check-update', () => checkUpdate());
