@@ -4,6 +4,20 @@
   <meta charset="utf-8">
   <title>MuseCrew</title>
   <link rel="stylesheet" href="styles.css">
+  <!-- v1.0.3: gaya kecil fitur baru (bar kuota, sortir, notebook,
+       modal kuota manual/backup) — inline di sini supaya tidak
+       bergantung pada styles.css. -->
+  <style>
+    .quota-bar-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; cursor: pointer; }
+    .quota-bar { flex: 1 1 auto; height: 8px; border-radius: 999px; background: rgba(0,0,0,.12); overflow: hidden; }
+    .quota-bar-fill { display: block; height: 100%; border-radius: 999px; }
+    .quota-remaining { font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .quota-click { cursor: pointer; }
+    .sort-wrap { display: inline-flex; align-items: center; gap: 6px; }
+    .sort-select { padding: 6px 8px; border-radius: 8px; }
+    .notebook-text { width: 100%; min-height: 320px; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; padding: 10px; border-radius: 8px; }
+    .modal-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; }
+  </style>
 </head>
 <body>
   <div class="home-wrap">
@@ -23,6 +37,20 @@
     </header>
     <div class="actions-row">
       <button id="open-all" class="btn-primary">Buka Semua</button>
+      <!-- v1.0.3: smart switch (sisa kuota tertinggi) + sortir akun +
+           notebook bersama. Urutan tampil hasil sortir dipakai
+           shortcut Ctrl+1..9. -->
+      <button id="smart-switch" class="btn-ghost" type="button">Smart switch</button>
+      <span class="sort-wrap">
+        <label id="sort-label" for="sort-select">Urutkan</label>
+        <select id="sort-select" class="sort-select">
+          <option value="slot">Urutan slot</option>
+          <option value="quota">Kuota tertinggi</option>
+          <option value="name">Nama</option>
+          <option value="lastOpened">Terakhir dibuka</option>
+        </select>
+      </span>
+      <button id="open-notebook" class="btn-ghost" type="button">Notebook</button>
       <span id="count" class="count"></span>
       <span id="openall-note" class="count"></span>
       <!-- v1.0.0 room — BEGIN: tombol masuk Ruang Kru -->
@@ -41,7 +69,7 @@
       <p id="add-persona-hint" class="setting-note">Persona: Luffy · Zoro · Nami · Usopp · Robin · Brook · Jinbei</p>
     </div>
     <div id="error" class="error" role="alert"></div>
-    <p class="foot" id="foot">MuseCrew v1.0.2 · Created by Araz</p>
+    <p class="foot" id="foot">MuseCrew v1.0.3 · Created by Araz</p>
     </div>
 
     <!-- v1.0.0 room — BEGIN: seksi Ruang Kru (pesan antar akun Muse).
@@ -171,6 +199,17 @@
         </div>
         <p id="import-error" class="error" role="alert"></p>
       </div>
+      <!-- v1.0.3: backup konfigurasi terenkripsi berpassword -->
+      <div class="setting-row">
+        <span class="setting-label" id="backup-label">Backup konfigurasi</span>
+        <p id="backup-note" class="setting-note"></p>
+        <div class="vpn-actions">
+          <button id="backup-export" class="btn-ghost" type="button">Export backup</button>
+          <button id="backup-import" class="btn-ghost" type="button">Import backup</button>
+        </div>
+        <p id="backup-status" class="setting-note" role="status"></p>
+        <p id="backup-error" class="error" role="alert"></p>
+      </div>
       <div class="modal-actions">
         <button id="settings-close" class="btn-primary">Tutup</button>
       </div>
@@ -235,6 +274,61 @@
       <div class="modal-actions">
         <button id="avatar-remove-custom" class="btn-ghost" style="display:none">Hapus gambar sendiri</button>
         <button id="avatar-cancel" class="btn-ghost">Batal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.0.3: modal sisa kuota manual per akun -->
+  <div id="quota-manual-modal" class="modal" hidden>
+    <div class="modal-backdrop" id="quota-manual-backdrop"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="quota-manual-title">
+      <h2 id="quota-manual-title">Sisa kuota manual</h2>
+      <p id="quota-manual-note" class="setting-note"></p>
+      <div class="setting-row">
+        <input id="quota-manual-input" class="modal-input" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="Sisa kuota %, mis. 80">
+      </div>
+      <p id="quota-manual-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="quota-manual-clear" class="btn-ghost" type="button">Kosongkan</button>
+        <button id="quota-manual-cancel" class="btn-ghost" type="button">Batal</button>
+        <button id="quota-manual-save" class="btn-primary" type="button">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.0.3: modal notebook bersama (markdown lokal, teks apa adanya) -->
+  <div id="notebook-modal" class="modal" hidden>
+    <div class="modal-backdrop" id="notebook-backdrop"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="notebook-title">
+      <h2 id="notebook-title">Notebook bersama</h2>
+      <p id="notebook-note" class="setting-note"></p>
+      <div class="setting-row">
+        <textarea id="notebook-text" class="notebook-text" placeholder="Tulis catatan bersama di sini…"></textarea>
+      </div>
+      <p id="notebook-status" class="setting-note" role="status"></p>
+      <p id="notebook-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="notebook-close" class="btn-ghost" type="button">Tutup</button>
+        <button id="notebook-save" class="btn-primary" type="button">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v1.0.3: modal password backup (export/import; password tidak disimpan) -->
+  <div id="backup-modal" class="modal" hidden>
+    <div class="modal-backdrop" id="backup-backdrop"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
+      <h2 id="backup-modal-title">Backup</h2>
+      <div class="setting-row">
+        <input id="backup-password" class="modal-input" type="password" autocomplete="off" placeholder="Password backup (min. 4 karakter)">
+      </div>
+      <div class="setting-row" id="backup-confirm-row">
+        <input id="backup-password-confirm" class="modal-input" type="password" autocomplete="off" placeholder="Ulangi password">
+      </div>
+      <p id="backup-modal-error" class="error" role="alert"></p>
+      <div class="modal-actions">
+        <button id="backup-cancel" class="btn-ghost" type="button">Batal</button>
+        <button id="backup-submit" class="btn-primary" type="button">Export backup</button>
       </div>
     </div>
   </div>

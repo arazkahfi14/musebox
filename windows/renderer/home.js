@@ -1,4 +1,4 @@
-let state = { accounts: [], openSlots: [], active: 'home', settings: { language: 'id', chatgptVpn: false }, version: '1.0.2', dataDir: '', portable: true, update: { checked: false, hasUpdate: false }, vpn: { mode: 'off', status: 'off', ip: null, country: null, countryCode: null, detail: null, serverHost: null, step: null, selectedCountry: 'US', countries: [], proxyHost: '', proxyPort: '', proxyUsername: '', proxyHasPassword: false, fallbackCountry: null, urbanInstalled: false, urbanConnected: false, urbanBrowser: null, urbanEndpoint: null } };
+let state = { accounts: [], openSlots: [], active: 'home', settings: { language: 'id', chatgptVpn: false }, version: '1.0.3', dataDir: '', portable: true, update: { checked: false, hasUpdate: false }, vpn: { mode: 'off', status: 'off', ip: null, country: null, countryCode: null, detail: null, serverHost: null, step: null, selectedCountry: 'US', countries: [], proxyHost: '', proxyPort: '', proxyUsername: '', proxyHasPassword: false, fallbackCountry: null, urbanInstalled: false, urbanConnected: false, urbanBrowser: null, urbanEndpoint: null } };
 
 // v1.0.0 avatar — BEGIN
 // Daftar avatar chibi Mugiwara — HARUS sama dengan MUGIWARA_AVATARS /
@@ -86,6 +86,97 @@ function formatQuota(acc) {
   return parts.join(' • ');
 }
 
+// v1.0.3 quota-score — BEGIN (logika murni, dites di test-v103.js):
+// Sisa kuota mingguan satu akun untuk bar ringkas + smart switch.
+// Nilai manual (acc.quotaManual) menang hanya bila lebih baru dari
+// data observer (acc.quotaAt); selain itu pakai 100 - weeklyUsed.
+// Mengembalikan null bila tidak ada data sama sekali (akun seperti
+// itu diabaikan smart switch).
+function quotaRemaining(acc) {
+  if (!acc) return null;
+  const q = acc.quota || {};
+  const clamp = (v) => Math.max(0, Math.min(100, v));
+  let additionalRemaining = null;
+  if (typeof q.additionalUsedPercent === 'number' && q.additionalUsedPercent >= 0) {
+    additionalRemaining = clamp(100 - q.additionalUsedPercent);
+  }
+  const manual = acc.quotaManual;
+  if (manual && typeof manual.remainingPercent === 'number'
+    && Number(manual.at || 0) > Number(acc.quotaAt || 0)) {
+    return { remaining: clamp(manual.remainingPercent), source: 'manual', additionalRemaining };
+  }
+  if (typeof q.weeklyUsedPercent === 'number' && q.weeklyUsedPercent >= 0) {
+    return { remaining: clamp(100 - q.weeklyUsedPercent), source: 'auto', additionalRemaining };
+  }
+  return null;
+}
+
+// Skor smart switch: sisa mingguan + bonus sisa kuota tambahan
+// (maks +20, yaitu 0,2 x sisa tambahan %). Null = tanpa data.
+function quotaScore(acc) {
+  const r = quotaRemaining(acc);
+  if (!r) return null;
+  let score = r.remaining;
+  if (r.additionalRemaining !== null) score += Math.min(20, r.additionalRemaining * 0.2);
+  return score;
+}
+
+// Akun sisa tertinggi (null bila semua tanpa data kuota).
+function bestQuotaAccount(list) {
+  let best = null;
+  let bestScore = null;
+  for (const acc of list || []) {
+    const score = quotaScore(acc);
+    if (score === null) continue;
+    if (bestScore === null || score > bestScore) { best = acc; bestScore = score; }
+  }
+  return best;
+}
+// v1.0.3 quota-score — END
+
+// v1.0.3: sortir akun (pilihan di actions-row, tersimpan di
+// localStorage renderer). Urutan tampil ini juga yang dipakai
+// shortcut Ctrl+1..9.
+const SORT_MODES = ['slot', 'quota', 'name', 'lastOpened'];
+let sortMode = 'slot';
+try {
+  const savedSort = window.localStorage.getItem('musecrew-sort');
+  if (SORT_MODES.includes(savedSort)) sortMode = savedSort;
+} catch (e) {}
+let displayedAccounts = []; // urutan tampil terakhir (untuk Ctrl+1..9)
+
+function sortedAccounts() {
+  const list = [...(state.accounts || [])];
+  if (sortMode === 'quota') {
+    list.sort((a, b) => {
+      const sa = quotaScore(a);
+      const sb = quotaScore(b);
+      if (sa === null && sb === null) return a.slot - b.slot;
+      if (sa === null) return 1; // tanpa data kuota di belakang
+      if (sb === null) return -1;
+      return (sb - sa) || (a.slot - b.slot);
+    });
+  } else if (sortMode === 'name') {
+    list.sort((a, b) => String(a.name).localeCompare(String(b.name)) || (a.slot - b.slot));
+  } else if (sortMode === 'lastOpened') {
+    list.sort((a, b) => (Number(b.lastOpened || 0) - Number(a.lastOpened || 0)) || (a.slot - b.slot));
+  } else {
+    list.sort((a, b) => a.slot - b.slot);
+  }
+  return list;
+}
+
+// Buka akun dengan hormat PIN (pola sama seperti klik kartu): akun
+// terkunci yang tab-nya belum terbuka minta PIN dulu.
+function openAccountWithPin(acc) {
+  if (!acc) return;
+  if (acc.pinLocked && !state.openSlots.includes(acc.slot)) {
+    openPinModal(acc.slot, acc.name, 'verify');
+    return;
+  }
+  window.muse.openAccount(acc.slot);
+}
+
 // v0.3.0: teks masalah sesi (null bila sesi tampak normal).
 function sessionText(acc) {
   const s = acc.session;
@@ -117,7 +208,7 @@ function render() {
   document.getElementById('tagline').textContent = L('tagline');
   document.getElementById('open-all').textContent = L('openAll');
   document.getElementById('section-title').textContent = L('chooseAccount');
-  document.getElementById('foot').textContent = L('versionLine', state.version || '1.0.2');
+  document.getElementById('foot').textContent = L('versionLine', state.version || '1.0.3');
   addName.placeholder = L('addPlaceholder');
   if (addJobdesk) addJobdesk.placeholder = L('jobdeskPlaceholder');
   const personaHint = document.getElementById('add-persona-hint');
@@ -126,6 +217,25 @@ function render() {
   document.getElementById('add-cancel').textContent = L('cancel');
   countEl.textContent = L('count', state.accounts.length);
   document.getElementById('open-all').disabled = !state.accounts.length;
+  // v1.0.3: label smart switch + sortir + notebook di actions-row.
+  const smartBtn = document.getElementById('smart-switch');
+  if (smartBtn) {
+    smartBtn.textContent = L('smartSwitch');
+    smartBtn.title = L('smartSwitchTitle');
+    smartBtn.disabled = !state.accounts.length;
+  }
+  const sortLabel = document.getElementById('sort-label');
+  if (sortLabel) sortLabel.textContent = L('sortLabel');
+  const sortSelect = document.getElementById('sort-select');
+  if (sortSelect) {
+    const sortKeys = { slot: 'sortSlot', quota: 'sortQuota', name: 'sortName', lastOpened: 'sortLastOpened' };
+    for (const opt of sortSelect.options) {
+      if (sortKeys[opt.value]) opt.textContent = L(sortKeys[opt.value]);
+    }
+    if (document.activeElement !== sortSelect) sortSelect.value = sortMode;
+  }
+  const notebookBtn = document.getElementById('open-notebook');
+  if (notebookBtn) notebookBtn.textContent = L('notebook');
 
   // v1.0.0 room — BEGIN: ganti seksi Beranda/Room + badge tombol Room.
   // Dipanggil SEBELUM early-return akun kosong, supaya tab Room tetap
@@ -138,6 +248,7 @@ function render() {
   renderUpdate(); // v0.3.3: status update aplikasi di Pengaturan
 
   grid.innerHTML = '';
+  displayedAccounts = sortedAccounts(); // v1.0.3: urutan tampil (sortir) untuk Ctrl+1..9
 
   if (!state.accounts.length) {
     const panel = document.createElement('div');
@@ -167,7 +278,7 @@ function render() {
     return;
   }
 
-  for (const acc of state.accounts) {
+  for (const acc of displayedAccounts) {
     const card = document.createElement('button');
     card.className = 'card' + (state.openSlots.includes(acc.slot) ? ' open' : '');
 
@@ -184,7 +295,19 @@ function render() {
     // v0.3.3: badge gembok PIN (siapa yang memasang).
     if (acc.pinLocked) extra += `<span class="pinlock">🔒 ${esc(L(acc.pinBy === 'admin' ? 'pinByAdmin' : 'pinBySelf'))}</span>`;
     const quotaLine = formatQuota(acc);
-    if (quotaLine) extra += `<span class="quota">${esc(quotaLine)}</span>`;
+    if (quotaLine) extra += `<span class="quota quota-click" title="${esc(L('quotaBarTitle'))}">${esc(quotaLine)}</span>`;
+    // v1.0.3: bar sisa kuota ringkas (selalu tampil; klik baris ini
+    // membuka modal sisa kuota manual — juga jalan masuk saat belum
+    // ada data observer sama sekali).
+    const qr = quotaRemaining(acc);
+    if (qr) {
+      const pct = Math.round(qr.remaining * 10) / 10;
+      const barColor = qr.remaining >= 50 ? '#22c55e' : (qr.remaining >= 20 ? '#f59e0b' : '#ef4444');
+      const manualTag = qr.source === 'manual' ? ' · ' + L('quotaManualTag') : '';
+      extra += `<span class="quota-bar-row quota-click" title="${esc(L('quotaBarTitle'))}"><span class="quota-bar"><span class="quota-bar-fill" style="width:${pct}%;background:${barColor}"></span></span><span class="quota-remaining">${esc(L('quotaRemaining', trimPct(pct)) + manualTag)}</span></span>`;
+    } else {
+      extra += `<span class="quota-bar-row quota-click" title="${esc(L('quotaBarTitle'))}"><span class="quota-bar"><span class="quota-bar-fill" style="width:0%"></span></span><span class="quota-remaining">${esc(L('quotaNoData'))}</span></span>`;
+    }
     if (acc.unread) {
       let preview = (acc.unreadPreview || '').trim().replace(/\s+/g, ' ');
       if (preview.length > 60) preview = preview.slice(0, 60) + '…';
@@ -206,7 +329,7 @@ function render() {
     // toggle di-disable + ada catatan (title) bahwa OpenVPN/WARP itu
     // saklar global — pilihan per akun hanya berlaku untuk mode Proxy.
     const vpnMode = (state.vpn && state.vpn.mode) || 'off';
-    const vpnOn = acc.vpnProxy !== false;
+    const vpnOn = acc.vpnProxy === true; // v1.0.3 single-proxy
     let vpnToggle = '';
     if (vpnMode === 'proxy' || vpnMode === 'urban') {
       const onKey = vpnMode === 'urban' ? 'vpnUrbanOn' : 'vpnProxyOn';
@@ -287,26 +410,28 @@ function render() {
         openJobdeskModal(acc.slot, acc.name, acc.jobdesk || '');
         return;
       }
-      // v1.0.0 accounts — BEGIN: toggle VPN (proxy) per akun. Di luar
-      // mode proxy toggle di-disable — klik diabaikan.
+      // v1.0.3: klik baris/bar kuota = modal sisa kuota manual.
+      if (e.target.closest && e.target.closest('.quota-click')) {
+        e.stopPropagation();
+        openQuotaManualModal(acc);
+        return;
+      }
+      // Toggle Urban/Proxy per akun (v1.0.3 single-proxy: menyalakan
+      // akun ini mematikan yang lain di main). Di luar mode
+      // urban/proxy toggle di-disable — klik diabaikan.
       if (e.target.classList.contains('vpn-toggle')) {
         e.stopPropagation();
         if (!state.vpn || (state.vpn.mode !== 'proxy' && state.vpn.mode !== 'urban')) return;
-        window.muse.setAccountVpn(acc.slot, acc.vpnProxy === false);
+        window.muse.setAccountVpn(acc.slot, acc.vpnProxy !== true);
         return;
       }
-      // v1.0.0 accounts — END
       if (e.target.classList.contains('pin-btn')) {
         e.stopPropagation();
         openPinModal(acc.slot, acc.name, acc.pinLocked ? 'change' : 'set');
         return;
       }
-      // v0.3.3: kartu terkunci minta PIN dulu (kecuali tab-nya sudah terbuka).
-      if (acc.pinLocked && !state.openSlots.includes(acc.slot)) {
-        openPinModal(acc.slot, acc.name, 'verify');
-        return;
-      }
-      window.muse.openAccount(acc.slot);
+      // Kartu terkunci minta PIN dulu (kecuali tab-nya sudah terbuka).
+      openAccountWithPin(acc);
     });
 
     grid.appendChild(card);
@@ -364,6 +489,11 @@ function applySettingsTexts() {
   setText('import-label', 'updImportTitle');
   setText('import-note', 'updImportNote');
   setText('import-data', 'updImport');
+  // v1.0.3: label backup konfigurasi di Pengaturan.
+  setText('backup-label', 'backupTitle');
+  setText('backup-note', 'backupNote');
+  setText('backup-export', 'backupExport');
+  setText('backup-import', 'backupImport');
   const host = document.getElementById('vpn-proxy-host');
   if (host) host.placeholder = L('vpnProxyHostPh');
   const port = document.getElementById('vpn-proxy-port');
@@ -974,6 +1104,9 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && jobdeskModal && !jobdeskModal.hidden) closeJobdeskModal();
   if (e.key === 'Escape' && pinModal && !pinModal.hidden) closePinModal();
   if (e.key === 'Escape' && avatarModal && !avatarModal.hidden) closeAvatarModal(); // v1.0.0 avatar
+  if (e.key === 'Escape' && !document.getElementById('quota-manual-modal').hidden) closeQuotaManualModal(); // v1.0.3
+  if (e.key === 'Escape' && !document.getElementById('notebook-modal').hidden) closeNotebookModal(); // v1.0.3
+  if (e.key === 'Escape' && !document.getElementById('backup-modal').hidden) closeBackupModal(); // v1.0.3
 });
 
 document.getElementById('lang-id').addEventListener('click', () => window.muse.setLanguage('id'));
@@ -996,6 +1129,204 @@ document.getElementById('add-submit').addEventListener('click', async () => {
 
 addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('add-submit').click(); });
 if (addJobdesk) addJobdesk.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('add-submit').click(); });
+
+// ---------- v1.0.3: smart switch + sortir + shortcut Ctrl+1..9 ----------
+// Smart switch membuka akun sisa kuota tertinggi (skor quotaScore;
+// akun tanpa data kuota diabaikan; PIN dihormati seperti klik kartu).
+document.getElementById('smart-switch').addEventListener('click', () => {
+  const best = bestQuotaAccount(state.accounts);
+  if (!best) { errEl.textContent = L('smartSwitchNoData'); return; }
+  errEl.textContent = '';
+  openAccountWithPin(best);
+});
+
+document.getElementById('sort-select').addEventListener('change', (e) => {
+  if (!SORT_MODES.includes(e.target.value)) return;
+  sortMode = e.target.value;
+  try { window.localStorage.setItem('musecrew-sort', sortMode); } catch (err) {}
+  render();
+});
+
+// Ctrl+1..9 membuka akun urutan tampil (hasil sortir). Diabaikan saat
+// mengetik di input/textarea/select atau saat modal apa pun terbuka.
+document.addEventListener('keydown', (e) => {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!/^[1-9]$/.test(e.key)) return;
+  const target = e.target;
+  const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) return;
+  const modalIds = ['settings-modal', 'jobdesk-modal', 'pin-modal', 'avatar-modal', 'quota-manual-modal', 'notebook-modal', 'backup-modal'];
+  if (modalIds.some(id => { const el = document.getElementById(id); return el && !el.hidden; })) return;
+  const acc = displayedAccounts[Number(e.key) - 1];
+  if (!acc) return;
+  e.preventDefault();
+  openAccountWithPin(acc);
+});
+
+// ---------- v1.0.3: modal sisa kuota manual ----------
+const quotaManualModal = document.getElementById('quota-manual-modal');
+let quotaManualSlot = -1;
+
+function openQuotaManualModal(acc) {
+  quotaManualSlot = acc.slot;
+  document.getElementById('quota-manual-title').textContent = L('quotaManualTitle', acc.name);
+  document.getElementById('quota-manual-note').textContent = L('quotaManualNote');
+  const input = document.getElementById('quota-manual-input');
+  input.placeholder = L('quotaManualPh');
+  input.value = (acc.quotaManual && typeof acc.quotaManual.remainingPercent === 'number')
+    ? String(acc.quotaManual.remainingPercent) : '';
+  document.getElementById('quota-manual-error').textContent = '';
+  document.getElementById('quota-manual-clear').textContent = L('quotaManualClear');
+  document.getElementById('quota-manual-cancel').textContent = L('cancel');
+  document.getElementById('quota-manual-save').textContent = L('save');
+  quotaManualModal.hidden = false;
+  setTimeout(() => input.focus(), 0);
+}
+
+function closeQuotaManualModal() {
+  quotaManualModal.hidden = true;
+  quotaManualSlot = -1;
+}
+
+async function saveQuotaManual(value) {
+  if (quotaManualSlot < 0) return;
+  const r = await window.muse.setQuotaManual(quotaManualSlot, value);
+  if (!r || !r.ok) {
+    document.getElementById('quota-manual-error').textContent = L((r && r.errorKey) || 'quotaManualInvalid');
+    return;
+  }
+  closeQuotaManualModal();
+}
+
+document.getElementById('quota-manual-save').addEventListener('click', () => {
+  const raw = document.getElementById('quota-manual-input').value.trim();
+  if (raw === '') { saveQuotaManual(null); return; } // kosong = kembali otomatis
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < 0 || v > 100) {
+    document.getElementById('quota-manual-error').textContent = L('quotaManualInvalid');
+    return;
+  }
+  saveQuotaManual(v);
+});
+document.getElementById('quota-manual-clear').addEventListener('click', () => saveQuotaManual(null));
+document.getElementById('quota-manual-cancel').addEventListener('click', closeQuotaManualModal);
+document.getElementById('quota-manual-backdrop').addEventListener('click', closeQuotaManualModal);
+document.getElementById('quota-manual-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('quota-manual-save').click();
+  if (e.key === 'Escape') closeQuotaManualModal();
+});
+
+// ---------- v1.0.3: notebook bersama ----------
+const notebookModal = document.getElementById('notebook-modal');
+
+async function openNotebookModal() {
+  document.getElementById('notebook-title').textContent = L('notebookTitle');
+  document.getElementById('notebook-note').textContent = L('notebookNote');
+  const textEl = document.getElementById('notebook-text');
+  textEl.placeholder = L('notebookPh');
+  document.getElementById('notebook-status').textContent = '';
+  document.getElementById('notebook-error').textContent = '';
+  document.getElementById('notebook-close').textContent = L('close');
+  document.getElementById('notebook-save').textContent = L('save');
+  notebookModal.hidden = false;
+  try {
+    const r = await window.muse.notebookGet();
+    textEl.value = (r && r.ok && typeof r.text === 'string') ? r.text : '';
+  } catch (e) {
+    textEl.value = '';
+    document.getElementById('notebook-error').textContent = L('notebookFailed');
+  }
+  textEl.focus();
+}
+
+function closeNotebookModal() { notebookModal.hidden = true; }
+
+document.getElementById('open-notebook').addEventListener('click', openNotebookModal);
+document.getElementById('notebook-close').addEventListener('click', closeNotebookModal);
+document.getElementById('notebook-backdrop').addEventListener('click', closeNotebookModal);
+document.getElementById('notebook-save').addEventListener('click', async () => {
+  const statusEl = document.getElementById('notebook-status');
+  const errorEl = document.getElementById('notebook-error');
+  statusEl.textContent = '';
+  errorEl.textContent = '';
+  const r = await window.muse.notebookSet(document.getElementById('notebook-text').value);
+  if (r && r.ok) statusEl.textContent = L('notebookSaved');
+  else errorEl.textContent = L((r && r.errorKey) || 'notebookFailed');
+});
+
+// ---------- v1.0.3: backup konfigurasi terenkripsi ----------
+// Password diminta lewat modal ini dan hanya diteruskan ke main
+// (dialog file di main); tidak disimpan di renderer.
+const backupModal = document.getElementById('backup-modal');
+let backupMode = 'export'; // 'export' | 'import'
+
+function openBackupModal(mode) {
+  backupMode = mode;
+  document.getElementById('backup-modal-title').textContent = L(mode === 'export' ? 'backupExportTitle' : 'backupImportTitle');
+  const pw = document.getElementById('backup-password');
+  const confirm = document.getElementById('backup-password-confirm');
+  pw.value = '';
+  confirm.value = '';
+  pw.placeholder = L('backupPasswordPh');
+  confirm.placeholder = L('backupPasswordConfirmPh');
+  document.getElementById('backup-confirm-row').style.display = mode === 'export' ? 'block' : 'none';
+  document.getElementById('backup-modal-error').textContent = '';
+  document.getElementById('backup-cancel').textContent = L('cancel');
+  document.getElementById('backup-submit').textContent = L(mode === 'export' ? 'backupExport' : 'backupImport');
+  backupModal.hidden = false;
+  setTimeout(() => pw.focus(), 0);
+}
+
+function closeBackupModal() {
+  backupModal.hidden = true;
+  document.getElementById('backup-password').value = '';
+  document.getElementById('backup-password-confirm').value = '';
+}
+
+function backupShowStatus(text, isError) {
+  const statusEl = document.getElementById('backup-status');
+  const errorEl = document.getElementById('backup-error');
+  if (statusEl) statusEl.textContent = isError ? '' : text;
+  if (errorEl) errorEl.textContent = isError ? text : '';
+}
+
+document.getElementById('backup-export').addEventListener('click', () => openBackupModal('export'));
+document.getElementById('backup-import').addEventListener('click', () => openBackupModal('import'));
+document.getElementById('backup-cancel').addEventListener('click', closeBackupModal);
+document.getElementById('backup-backdrop').addEventListener('click', closeBackupModal);
+document.getElementById('backup-submit').addEventListener('click', async () => {
+  const password = document.getElementById('backup-password').value;
+  const errorEl = document.getElementById('backup-modal-error');
+  if (password.length < 4) { errorEl.textContent = L('backupPasswordTooShort'); return; }
+  if (backupMode === 'export'
+    && password !== document.getElementById('backup-password-confirm').value) {
+    errorEl.textContent = L('backupPasswordMismatch');
+    return;
+  }
+  if (backupMode === 'import') {
+    const go = await window.muse.confirm(L('backupImportConfirm'), [L('cancel'), L('backupImportYes')]);
+    if (!go) return;
+  }
+  const r = backupMode === 'export'
+    ? await window.muse.backupExport(password)
+    : await window.muse.backupImport(password);
+  if (r && r.cancelled) { closeBackupModal(); return; } // batal di dialog file
+  if (!r || !r.ok) {
+    errorEl.textContent = L((r && r.errorKey) || 'backupFailed');
+    return;
+  }
+  closeBackupModal();
+  backupShowStatus(
+    backupMode === 'export' ? L('backupExported') : L('backupImported', r.imported || 0),
+    false,
+  );
+});
+['backup-password', 'backup-password-confirm'].forEach(id => {
+  document.getElementById(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('backup-submit').click();
+    if (e.key === 'Escape') closeBackupModal();
+  });
+});
 
 // v1.0.0 room — BEGIN: Ruang Kru (seksi di home.html).
 // Alur data: main menyimpan room.json; renderer mengambilnya lewat
