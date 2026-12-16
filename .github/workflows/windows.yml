@@ -1,6 +1,7 @@
-# MuseCrew v1.0.2 — Windows (.exe portable)
-# Jalankan manual dari tab Actions (workflow_dispatch).
-# Output: dist/MuseCrew-1.0.2-Windows-Portable.exe
+# MuseCrew v1.0.3 — Windows (.exe portable)
+# Jalan otomatis saat push ke main yang menyentuh windows/ atau
+# workflow ini, atau manual dari tab Actions (workflow_dispatch).
+# Output: dist/MuseCrew-1.0.3-Windows-Portable.exe
 # v1.0.0 rebrand — PENTING (lompat 0.3.5 -> 1.0.0): updater 0.3.5 lama
 # HANYA mencari asset bernama MuseBox-*-Windows-Portable.exe, jadi
 # rilis 1.0.0 di GitHub WAJIB juga mempublikasikan biner yang sama
@@ -12,6 +13,11 @@ name: Build Windows
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
 
 permissions:
   contents: write
@@ -50,26 +56,26 @@ jobs:
 
       # v1.0.0 rebrand: salinan nama lama untuk updater 0.3.5 (hanya
       # mencari MuseBox-*.exe). Bila langkah ini dihapus, user 0.3.5
-      # tidak akan pernah menemukan update 1.0.2.
+      # tidak akan pernah menemukan update 1.0.3.
       - name: Copy legacy-name EXE (updater 0.3.5)
-        run: copy dist\MuseCrew-1.0.2-Windows-Portable.exe dist\MuseBox-1.0.2-Windows-Portable.exe
+        run: copy dist\MuseCrew-1.0.3-Windows-Portable.exe dist\MuseBox-1.0.3-Windows-Portable.exe
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MuseCrew-1.0.2-Windows-Portable
-          path: windows/dist/MuseCrew-1.0.2-Windows-Portable.exe
+          name: MuseCrew-1.0.3-Windows-Portable
+          path: windows/dist/MuseCrew-1.0.3-Windows-Portable.exe
           if-no-files-found: error
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: MuseCrew v1.0.2 (build ${{ github.run_number }})
+          name: MuseCrew v1.0.3 (build ${{ github.run_number }})
           files: |
-            windows/dist/MuseCrew-1.0.2-Windows-Portable.exe
-            windows/dist/MuseBox-1.0.2-Windows-Portable.exe
+            windows/dist/MuseCrew-1.0.3-Windows-Portable.exe
+            windows/dist/MuseBox-1.0.3-Windows-Portable.exe
           body: |
-            MuseCrew v1.0.2 — Windows portable.
-            Mode Urban ditambahkan tanpa menghapus OpenVPN/WARP/Proxy: proxy aktif ekstensi Urban VPN di Chrome/Edge disinkronkan hanya ke akun yang toggle Urban-nya aktif. Relay Ruang Kru kini langsung dicoba, membuka tab tujuan bila perlu, dan hanya menandai terkirim setelah pesan terbukti masuk chat. Home menampilkan hari dan jam reset kuota mingguan. Ada tab khusus ChatGPT dengan sesi login terpisah dan pilihan ikut Urban/Proxy atau langsung.
+            MuseCrew v1.0.3 — Windows portable.
+            Urban/Proxy kini hanya untuk SATU pemilik (satu akun atau tab ChatGPT): saat pertama jalan v1.0.3 semua toggle dimatikan, lalu menyalakan satu otomatis mematikan yang lain. Home punya bar sisa kuota ringkas, tombol Smart switch ke akun sisa tertinggi, isi sisa kuota manual, sortir akun, shortcut Ctrl+1..9, dan notebook bersama. Pengaturan punya backup konfigurasi terenkripsi berpassword (tanpa cookie/sesi/PIN/password proxy).
 
