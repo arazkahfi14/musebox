@@ -605,7 +605,9 @@ const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 // 2026-12-04: dua mode — manual + otomatis); per-akun default aktif
 // (tidak ada di map perAccount = aktif).
 function defaultRoomSettings() {
-  return { relayEnabled: true, perAccount: {} };
+  // v1.0.4: maxRounds = berapa kali balasan diteruskan sebagai rangkuman
+  // ke akun lain (0 = tidak diteruskan, 1 = default, maks 2).
+  return { relayEnabled: true, perAccount: {}, maxRounds: 1 };
 }
 
 function loadSettings() {
@@ -2505,9 +2507,10 @@ app.on('login', (event, _webContents, _details, authInfo, callback) => {
 // ---------- Ruang Kru: kirim pesan + relay otomatis ----------
 // Pesan ditulis dari tab Ruang Kru. Relay otomatis langsung dicoba setelah
 // pesan diposting dan juga berjalan tiap 15 menit sebagai cadangan untuk
-// kiriman yang masih antre. Tab akun tujuan dibuka otomatis bila belum
-// terbuka, kecuali akun ber-PIN yang belum diverifikasi. Pesan diantar ke
-// chat yang sedang terbuka di tab itu sebagai pesan user ber-tag
+// kiriman yang masih antre. v1.0.4: pengiriman dikerjakan di jendela
+// offscreen per akun (lihat blok "relay lewat jendela OFFSCREEN"), bukan
+// di tab akun; akun ber-PIN yang belum diverifikasi tetap dilewati. Pesan
+// diantar ke chat yang terbuka di akun itu sebagai pesan user ber-tag
 // "[Room — dari <pengirim>]: ...".
 //
 // muse.ai tidak punya API resmi untuk mengirim pesan dari luar, jadi
@@ -2515,16 +2518,11 @@ app.on('login', (event, _webContents, _details, authInfo, callback) => {
 // hanya diberikan setelah composer kosong DAN pesan terbukti muncul di
 // halaman (atau jumlah pesan user bertambah). Draft composer yang sudah
 // terisi tidak pernah ditimpa. Halaman login/PIN/composer sibuk membuat
-// kiriman tetap queued dengan alasan jelas, bukan failed. Balasan ditangkap
-// best-effort setelah teks asisten terakhir berubah dan stabil pada dua
-// pembacaan; balasan bisa saja untuk pesan lain yang diketik user di sela
-// itu, jadi ini bukan jaminan atribusi.
+// kiriman tetap queued dengan alasan jelas, bukan failed. v1.0.4: balasan
+// = pesan asisten tepat SETELAH pesan ber-tag itu (dicari lewat teksnya),
+// ditunggu sampai selesai streaming, jadi atribusinya pasti.
 
 const ROOM_RELAY_INTERVAL_MS = 15 * 60 * 1000;
-const ROOM_RELAY_REPLY_WAIT_MS = 15000;
-const ROOM_RELAY_REPLY_ATTEMPTS = 20;
-const ROOM_RELAY_COMPOSER_WAIT_MS = 30000;
-const ROOM_RELAY_VERIFY_WAIT_MS = 10000;
 let roomRelayRunning = false;
 let roomRelayTimer = null;
 let roomRelayKickTimer = null;
@@ -2572,6 +2570,8 @@ function roomPublic() {
     messages: room.messages,
     relayEnabled: !!(settings.room && settings.room.relayEnabled !== false),
     perAccount: { ...((settings.room && settings.room.perAccount) || {}) },
+    maxRounds: roomMaxRounds(),
+    working: roomWorking ? { ...roomWorking, name: (accounts.find(a => a.slot === roomWorking.slot) || {}).name || '' } : null,
     accounts: accounts.map(a => ({ slot: a.slot, name: a.name, color: a.color })),
   };
 }
@@ -2586,186 +2586,255 @@ async function execRoomScript(view, script) {
   }
 }
 
-async function lastRoomReplyText(view) {
-  const j = await execRoomScript(view, roomStore.buildLastReplyScript());
-  return j && j.ok ? (j.text || '') : '';
+// ---------- v1.0.4: relay lewat jendela OFFSCREEN per akun ----------
+// Temuan 2026-12-17 (diuji ke muse.ai asli): tab akun yang tidak tampil
+// tidak pernah memuat riwayat chat ("Loading chat"), jadi relay lama tidak
+// bisa membuktikan terkirim dan tidak pernah melihat balasan. Relay kini
+// membuka jendela offscreen (tidak tampil di layar, tidak mencuri fokus)
+// dengan partisi akun tujuan, mengetik + mengirim di sana, menunggu
+// balasan sampai selesai, lalu menutup jendelanya. Satu akun satu waktu.
+//
+// Mode grup: setelah semua tujuan sebuah pesan membalas (atau tertahan),
+// balasan dirangkum jadi satu pesan "Ruang Kru" ke SEMUA akun (putaran
+// berikutnya), sampai batas putaran di Pengaturan Ruang Kru (0-2, default 1).
+const ROOM_WORKER_READY_MS = 45000;
+const ROOM_WORKER_SEND_CHECK_MS = 6000;
+const ROOM_WORKER_REPLY_MS = 4 * 60 * 1000;
+const ROOM_WORKER_REPLY_POLL_MS = 3000;
+const ROOM_WORKER_REPLY_STABLE_READS = 3;
+const ROOM_WORKER_LATE_REPLY_MS = 20000;
+let roomCurrentWorker = null;
+let roomWorking = null; // { slot, phase } untuk status di UI
+
+function setRoomWorking(slot, phase) {
+  roomWorking = slot === null ? null : { slot, phase };
+  broadcast();
 }
 
-// Tangkap balasan relay secara best-effort. Teks harus berubah dari snapshot
-// sebelum kirim dan sama pada dua pembacaan berurutan, supaya balasan yang
-// masih streaming tidak disimpan setengah jalan.
-function scheduleRoomReplyCapture(messageId, targetSlot, beforeText, attempt, lastSeen) {
-  const currentAttempt = attempt || 1;
-  setTimeout(async () => {
-    try {
-      const msg = room.messages.find(m => m.id === messageId);
-      if (!msg) return;
-      if (msg.replySeen && msg.replySeen[String(targetSlot)]) return;
-      const view = accountViews.get(targetSlot);
-      if (!view || view.webContents.isDestroyed()) return;
-      const text = await lastRoomReplyText(view);
-      if (!text || text === beforeText) {
-        if (currentAttempt < ROOM_RELAY_REPLY_ATTEMPTS) {
-          scheduleRoomReplyCapture(messageId, targetSlot, beforeText, currentAttempt + 1, '');
-        }
-        return;
-      }
-      if (text !== lastSeen) {
-        if (currentAttempt < ROOM_RELAY_REPLY_ATTEMPTS) {
-          scheduleRoomReplyCapture(messageId, targetSlot, beforeText, currentAttempt + 1, text);
-        }
-        return;
-      }
-      const acc = accounts.find(a => a.slot === targetSlot);
-      const reply = roomStore.applyReply(room, messageId, targetSlot, (acc && acc.name) || ('Akun ' + (targetSlot + 1)), text);
-      if (reply) { saveRoom(); broadcast(); }
-    } catch (e) {}
-  }, ROOM_RELAY_REPLY_WAIT_MS);
+async function openRoomWorker(slot) {
+  const partition = partitionFor(slot);
+  wireSession(partition);
+  // Tab akun belum pernah dibuka di run ini = proxy partisi belum disetel.
+  if (!accountViews.has(slot)) {
+    if (settings.vpn && settings.vpn.mode === 'proxy') await applyProxyToPartition(slot);
+    else if (settings.vpn && settings.vpn.mode === 'urban') await applyUrbanToPartition(slot);
+  }
+  const w = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 900,
+    skipTaskbar: true,
+    webPreferences: {
+      offscreen: true,
+      partition,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  roomCurrentWorker = w;
+  w.webContents.setFrameRate(4);
+  w.webContents.setAudioMuted(true);
+  w.webContents.setUserAgent(CHROME_UA);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.loadURL(MUSE_URL).catch(() => {});
+  return w;
 }
 
-function ensureRoomTargetView(slot) {
-  const acc = accounts.find(a => a.slot === slot);
-  if (!acc) return { ok: false, waiting: 'waiting-composer' };
-  let view = accountViews.get(slot);
-  if (view && view.webContents.isDestroyed()) {
-    accountViews.delete(slot);
-    view = null;
-  }
-  if (!view && pinHas(acc) && !unlockedSlots.has(slot)) {
-    return { ok: false, waiting: 'waiting-pin' };
-  }
-  if (!view) {
-    if (!win) return { ok: false, waiting: 'waiting-composer' };
-    view = createAccountView(slot);
-    layout();
-    broadcast();
-  }
-  return { ok: true, view };
+function closeRoomWorker(w) {
+  try { if (w && !w.isDestroyed()) w.destroy(); } catch (e) {}
+  if (roomCurrentWorker === w) roomCurrentWorker = null;
 }
 
-async function waitForRoomProbe(view, tagged) {
+// Tunggu halaman siap: kolom chat ada + riwayat chat selesai dimuat.
+async function waitWorkerReady(w, tagged) {
   const started = Date.now();
   let probe = null;
-  while (Date.now() - started < ROOM_RELAY_COMPOSER_WAIT_MS) {
-    if (!view || view.webContents.isDestroyed()) break;
-    probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
-    if (probe && probe.composerFound) return probe;
+  while (Date.now() - started < ROOM_WORKER_READY_MS) {
+    await sleep(1000);
+    if (w.isDestroyed()) break;
+    probe = await execRoomScript(w, roomStore.buildWorkerProbeScript(tagged));
+    if (!probe || !probe.ok) continue;
     const elapsed = Date.now() - started;
-    if (probe && probe.host && probe.host !== 'muse.ai' && probe.host !== 'about:blank' && elapsed > 3000) {
-      return probe;
+    if (probe.host === 'muse.ai' && probe.composerFound && !probe.loading && (probe.itemCount > 0 || elapsed > 8000)) {
+      return { ready: true, probe };
     }
-    await sleep(500);
+    if (elapsed > 8000 && (probe.login || (probe.host && probe.host !== 'muse.ai'))) {
+      return { ready: false, reason: 'waiting-login', probe };
+    }
   }
-  return probe;
+  return { ready: false, reason: probe && probe.login ? 'waiting-login' : 'waiting-composer', probe };
 }
 
-function roomWaitingReason(probe) {
-  if (!probe) return 'waiting-composer';
-  if (probe.host === 'accounts.google.com' || probe.loginLikely) return 'waiting-login';
-  if (probe.host && probe.host !== 'muse.ai') return 'waiting-login';
-  return 'waiting-composer';
+// Terkirim = ada pesan user ber-tag BARU (id beda dari sebelum kirim) dan
+// kolom chat kosong. Enter dulu; bila teks masih di kolom, klik tombol kirim.
+async function workerSendAndVerify(w, tagged, beforeTaggedId) {
+  const check = async () => {
+    const started = Date.now();
+    let p = null;
+    while (Date.now() - started < ROOM_WORKER_SEND_CHECK_MS) {
+      await sleep(500);
+      if (w.isDestroyed()) return { ok: false, p };
+      p = await execRoomScript(w, roomStore.buildWorkerProbeScript(tagged));
+      if (p && p.taggedId && p.taggedId !== beforeTaggedId && !String(p.composerText || '').trim()) {
+        return { ok: true, p };
+      }
+    }
+    return { ok: false, p };
+  };
+  try {
+    w.webContents.focus();
+    w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    w.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+    w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  } catch (e) {}
+  let r = await check();
+  if (r.ok) return r;
+  if (r.p && String(r.p.composerText || '').trim()) {
+    await execRoomScript(w, roomStore.buildRelayClickSendScript());
+    r = await check();
+    if (r.ok) return r;
+  }
+  const empty = r.p && !String(r.p.composerText || '').trim();
+  return { ok: false, reason: empty ? 'send-unverified' : 'send-failed' };
+}
+
+// Tunggu balasan untuk pesan ber-tag sampai selesai (tidak streaming dan
+// teks sama pada beberapa pembacaan berturut-turut).
+async function workerCaptureReply(w, tagged, maxMs) {
+  const started = Date.now();
+  let lastSig = '';
+  let stable = 0;
+  let lastText = '';
+  while (Date.now() - started < maxMs) {
+    await sleep(ROOM_WORKER_REPLY_POLL_MS);
+    if (w.isDestroyed()) break;
+    const r = await execRoomScript(w, roomStore.buildWorkerReplyScript(tagged));
+    if (!r || !r.ok || !r.found) continue;
+    const text = String(r.text || '');
+    const sig = r.count + '|' + text;
+    if (text && !r.busy && sig === lastSig) {
+      stable++;
+      if (stable >= ROOM_WORKER_REPLY_STABLE_READS - 1) return text;
+    } else {
+      stable = 0;
+    }
+    lastSig = sig;
+    lastText = text;
+  }
+  return null;
+}
+
+function roomTaggedText(msg) {
+  const senderName = msg.fromName || ('Akun ' + (msg.fromSlot + 1));
+  return roomStore.roomTag(senderName, msg.text);
 }
 
 async function deliverRoomMessage(item) {
   const msg = item.message;
   const slot = item.slot;
-  const senderName = msg.fromName || ('Akun ' + (msg.fromSlot + 1));
-  const tagged = roomStore.roomTag(senderName, msg.text);
-
-  const ensured = ensureRoomTargetView(slot);
-  if (!ensured.ok) {
-    roomStore.markDelivery(msg, slot, 'queued', ensured.waiting);
-    saveRoom();
-    broadcast();
-    return { status: 'waiting', reason: ensured.waiting };
-  }
-
-  const view = ensured.view;
-  let probe = await waitForRoomProbe(view, tagged);
-  if (!probe || !probe.composerFound) {
-    const reason = roomWaitingReason(probe);
+  const acc = accounts.find(a => a.slot === slot);
+  const save = () => { saveRoom(); broadcast(); };
+  const wait = (reason) => {
     roomStore.markDelivery(msg, slot, 'queued', reason);
-    saveRoom();
-    broadcast();
+    save();
     return { status: 'waiting', reason };
-  }
+  };
+  const fail = (reason) => {
+    roomStore.markDelivery(msg, slot, 'failed', reason);
+    save();
+    return { status: 'failed', reason };
+  };
+  if (!acc) return wait('waiting-composer');
+  // Akun ber-PIN hanya dikirimi bila PIN-nya sudah dibuka di sesi ini.
+  if (pinHas(acc) && !unlockedSlots.has(slot) && !accountViews.has(slot)) return wait('waiting-pin');
 
-  const beforeReply = await lastRoomReplyText(view);
-  const beforeUserCount = Number(probe.userCount) || 0;
-  const composerText = String(probe.composerText || '');
+  const tagged = roomTaggedText(msg);
+  const prev = msg.deliveries[String(slot)] || {};
+  setRoomWorking(slot, 'opening');
+  const w = await openRoomWorker(slot);
+  try {
+    const ready = await waitWorkerReady(w, tagged);
+    if (!ready.ready) return wait(ready.reason);
+    const probe = ready.probe;
 
-  // Anti-duplikat untuk retry: bila pesan ber-tag yang sama sudah tampil di
-  // chat dan composer tidak sedang memuatnya, jangan kirim ulang.
-  if (probe.alreadyInPage && composerText.trim() !== tagged.trim()) {
-    roomStore.markDelivery(msg, slot, 'delivered');
-    saveRoom();
-    broadcast();
-    scheduleRoomReplyCapture(msg.id, slot, beforeReply, 1, '');
-    return { status: 'delivered' };
-  }
-
-  if (composerText.trim() && composerText.trim() !== tagged.trim()) {
-    roomStore.markDelivery(msg, slot, 'queued', 'composer-busy');
-    saveRoom();
-    broadcast();
-    return { status: 'waiting', reason: 'composer-busy' };
-  }
-
-  if (composerText !== tagged) {
-    await execRoomScript(view, roomStore.buildRelayFocusScript());
-    try {
-      view.webContents.focus();
-      await view.webContents.insertText(tagged);
-    } catch (e) {}
-    await sleep(300);
-    probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
-    if (!probe || String(probe.composerText || '') !== tagged) {
-      await execRoomScript(view, roomStore.buildRelaySetTextScript(tagged));
-      await sleep(300);
-      probe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
-    }
-    if (!probe || String(probe.composerText || '') !== tagged) {
-      roomStore.markDelivery(msg, slot, 'failed', 'composer-set-failed');
-      saveRoom();
-      broadcast();
-      return { status: 'failed', reason: 'composer-set-failed' };
-    }
-  }
-
-  const clicked = await execRoomScript(view, roomStore.buildRelayClickSendScript());
-  if (!clicked || !clicked.ok) {
-    try {
-      view.webContents.focus();
-      view.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return', modifiers: [] });
-      view.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return', modifiers: [] });
-    } catch (e) {}
-  }
-
-  const verifyStarted = Date.now();
-  let lastProbe = null;
-  while (Date.now() - verifyStarted < ROOM_RELAY_VERIFY_WAIT_MS) {
-    await sleep(500);
-    if (view.webContents.isDestroyed()) break;
-    lastProbe = await execRoomScript(view, roomStore.buildRelayProbeScript(tagged));
-    if (!lastProbe) continue;
-    const composerEmpty = !String(lastProbe.composerText || '').trim();
-    const appeared = !!lastProbe.alreadyInPage || (Number(lastProbe.userCount) || 0) > beforeUserCount;
-    if (composerEmpty && appeared) {
+    if (prev.error === 'send-unverified' && probe.taggedId) {
+      // Percobaan sebelumnya ternyata sudah masuk chat: jangan kirim ulang.
       roomStore.markDelivery(msg, slot, 'delivered');
+    } else {
+      if (String(probe.composerText || '').trim()) return wait('composer-busy');
+      setRoomWorking(slot, 'sending');
+      await execRoomScript(w, roomStore.buildWorkerFocusScript());
+      try { w.webContents.focus(); await w.webContents.insertText(tagged); } catch (e) {}
+      await sleep(300);
+      let p = await execRoomScript(w, roomStore.buildWorkerProbeScript(tagged));
+      if (!p || String(p.composerText || '').trim() !== tagged.trim()) {
+        await execRoomScript(w, roomStore.buildWorkerSetTextScript(tagged));
+        await sleep(300);
+        p = await execRoomScript(w, roomStore.buildWorkerProbeScript(tagged));
+      }
+      if (!p || String(p.composerText || '').trim() !== tagged.trim()) return fail('composer-set-failed');
+      const sent = await workerSendAndVerify(w, tagged, probe.taggedId || '');
+      if (!sent.ok) return fail(sent.reason);
+      roomStore.markDelivery(msg, slot, 'delivered');
+    }
+    roomStore.setReplyState(msg, slot, 'waiting');
+    save();
+
+    setRoomWorking(slot, 'reply');
+    const reply = await workerCaptureReply(w, tagged, ROOM_WORKER_REPLY_MS);
+    if (reply && roomStore.applyReply(room, msg.id, slot, acc.name, reply)) {
+      roomStore.setReplyState(msg, slot, 'done');
+    } else if (!(msg.replySeen && msg.replySeen[String(slot)])) {
+      roomStore.setReplyState(msg, slot, 'late');
+    }
+    save();
+    return { status: 'delivered', replied: !!reply };
+  } catch (e) {
+    return fail('send-failed');
+  } finally {
+    closeRoomWorker(w);
+    setRoomWorking(null);
+  }
+}
+
+// Balasan yang belum tertangkap (aplikasi sempat ditutup / balasan lambat):
+// buka sebentar, baca balasan yang sudah ada, tutup.
+async function captureLateReply(item) {
+  const msg = item.message;
+  const slot = item.slot;
+  const acc = accounts.find(a => a.slot === slot);
+  if (!acc || (pinHas(acc) && !unlockedSlots.has(slot) && !accountViews.has(slot))) return false;
+  const tagged = roomTaggedText(msg);
+  setRoomWorking(slot, 'reply');
+  const w = await openRoomWorker(slot);
+  try {
+    const ready = await waitWorkerReady(w, tagged);
+    if (!ready.ready) return false;
+    const reply = await workerCaptureReply(w, tagged, ROOM_WORKER_LATE_REPLY_MS);
+    if (reply && roomStore.applyReply(room, msg.id, slot, acc.name, reply)) {
+      roomStore.setReplyState(msg, slot, 'done');
       saveRoom();
       broadcast();
-      scheduleRoomReplyCapture(msg.id, slot, beforeReply, 1, '');
-      return { status: 'delivered' };
+      return true;
     }
+    if (!roomStore.deliverySettled(msg, slot)) {
+      roomStore.setReplyState(msg, slot, 'late');
+      saveRoom();
+      broadcast();
+    }
+    return false;
+  } catch (e) {
+    return false;
+  } finally {
+    closeRoomWorker(w);
+    setRoomWorking(null);
   }
+}
 
-  const reason = lastProbe && !String(lastProbe.composerText || '').trim()
-    ? 'send-unverified'
-    : 'send-failed';
-  roomStore.markDelivery(msg, slot, 'failed', reason);
-  saveRoom();
-  broadcast();
-  return { status: 'failed', reason };
+function roomMaxRounds() {
+  return roomStore.normalizeMaxRounds(settings.room && settings.room.maxRounds);
 }
 
 async function roomRelayTick() {
@@ -2779,19 +2848,53 @@ async function roomRelayTick() {
     skippedWaiting: 0,
     skippedNoTab: 0,
     replies: 0,
+    digests: 0,
   };
   try {
-    if (!settings.room || settings.room.relayEnabled === false) {
-      return { ok: true, ...summary, relayOff: true };
-    }
-    const due = roomStore.selectDueDeliveries(room, accounts, (slot) => roomRelayEnabledFor(slot));
-    for (const item of due) {
-      summary.checked++;
-      const result = await deliverRoomMessage(item);
-      if (result.status === 'delivered') summary.delivered++;
-      else if (result.status === 'failed') summary.failed++;
-      else if (result.reason === 'waiting-pin') summary.skippedPin++;
-      else summary.skippedWaiting++;
+    const enabledFor = (slot) => roomRelayEnabledFor(slot);
+    // Batas putaran juga membatasi berapa kali loop ini berulang.
+    for (let pass = 0; pass <= roomStore.ROOM_MAX_ROUNDS + 1; pass++) {
+      if (!settings.room || settings.room.relayEnabled === false) {
+        return { ok: true, ...summary, relayOff: true };
+      }
+      const due = roomStore.selectDueDeliveries(room, accounts, enabledFor);
+      for (const item of due) {
+        if (!settings.room || settings.room.relayEnabled === false) break;
+        summary.checked++;
+        const result = await deliverRoomMessage(item);
+        if (result.status === 'delivered') {
+          summary.delivered++;
+          if (result.replied) summary.replies++;
+        } else if (result.status === 'failed') summary.failed++;
+        else if (result.reason === 'waiting-pin') summary.skippedPin++;
+        else summary.skippedWaiting++;
+      }
+      // Hanya di putaran pertama: balasan tertunda dari sebelumnya.
+      if (pass === 0) {
+        const pending = roomStore.selectPendingReplies(room, accounts, enabledFor)
+          .filter((it) => !due.some((d) => d.message === it.message && d.slot === it.slot));
+        for (const item of pending) {
+          if (!settings.room || settings.room.relayEnabled === false) break;
+          if (await captureLateReply(item)) summary.replies++;
+        }
+      }
+      // Mode grup: rangkum balasan jadi pesan baru ke semua akun.
+      const maxRounds = roomMaxRounds();
+      let made = 0;
+      for (const m of [...room.messages]) {
+        if (roomStore.digestReady(m, accounts, maxRounds)) {
+          roomStore.createDigest(room, m, accounts);
+          made++;
+        }
+      }
+      if (made) {
+        if (room.messages.length > roomStore.ROOM_MAX_MESSAGES) room.messages = room.messages.slice(-roomStore.ROOM_MAX_MESSAGES);
+        summary.digests += made;
+        saveRoom();
+        broadcast();
+        continue; // antar rangkuman yang baru dibuat
+      }
+      break;
     }
     broadcast();
     return { ok: true, ...summary };
@@ -2799,8 +2902,10 @@ async function roomRelayTick() {
     return { ok: false, errorKey: 'roomRelayFailed' };
   } finally {
     roomRelayRunning = false;
+    setRoomWorking(null);
   }
 }
+
 
 // ---------- v0.3.3: Update in-place (tanpa logout, tanpa uninstall) ----------
 // Alur: cek daftar rilis GitHub → cari asset Windows terbaru →
@@ -3400,7 +3505,11 @@ function createWindow() {
   // v1.0.0 room — END
 
   win.on('resize', layout);
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    win = null;
+    // v1.0.4: jendela relay offscreen ikut ditutup supaya aplikasi benar-benar keluar.
+    closeRoomWorker(roomCurrentWorker);
+  });
 
   layout();
 }
@@ -3533,6 +3642,14 @@ ipcMain.handle('muse:room-relay-account', (_e, slot, enabled) => {
   broadcast();
   if (enabled) scheduleRoomRelay(250);
   return { ok: true };
+});
+ipcMain.handle('muse:room-max-rounds', (_e, value) => {
+  if (!settings.room) settings.room = defaultRoomSettings();
+  settings.room.maxRounds = roomStore.normalizeMaxRounds(value);
+  saveSettings(settings);
+  broadcast();
+  scheduleRoomRelay(250);
+  return { ok: true, maxRounds: settings.room.maxRounds };
 });
 ipcMain.handle('muse:room-retry', async (_e, messageId) => {
   const n = roomStore.resetFailedDeliveries(room, messageId);

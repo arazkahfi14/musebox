@@ -1374,6 +1374,13 @@ function applyRoomStaticTexts() {
   setText('room-relay-toggle-label', 'roomRelayAuto');
   setText('room-relay-now', 'roomRelayNow');
   setText('room-peraccount-label', 'roomPerAccount');
+  setText('room-rounds-label', 'roomRoundsLabel');
+  const roundsSel = document.getElementById('room-rounds');
+  if (roundsSel) {
+    ['roomRounds0', 'roomRounds1', 'roomRounds2'].forEach((k, i) => {
+      if (roundsSel.options[i]) roundsSel.options[i].textContent = L(k);
+    });
+  }
   setText('room-send', 'roomSend');
   setText('room-list-title', 'roomListTitle');
   setText('room-clear', 'roomClear');
@@ -1508,6 +1515,10 @@ function roomDeliveryChip(slot, d) {
   if (d.error && d.status !== 'delivered') {
     html += ` <span class="room-delivery-err">(${esc(roomDeliveryReason(d.error))})</span>`;
   }
+  // v1.0.4: status balasan setelah terkirim.
+  if (d.status === 'delivered' && (d.reply === 'waiting' || d.reply === 'late')) {
+    html += ` <span class="room-delivery-err">(${esc(L(d.reply === 'waiting' ? 'roomReplyWaiting' : 'roomReplyLate'))})</span>`;
+  }
   return html + '</span>';
 }
 
@@ -1626,6 +1637,15 @@ function renderRoomList() {
 function renderRoom() {
   const toggle = document.getElementById('room-relay-toggle');
   if (toggle && roomData) toggle.checked = roomData.relayEnabled !== false;
+  // v1.0.4: batas putaran grup + apa yang sedang dikerjakan relay.
+  const roundsSel = document.getElementById('room-rounds');
+  if (roundsSel && roomData && document.activeElement !== roundsSel) roundsSel.value = String(roomData.maxRounds ?? 1);
+  const workEl = document.getElementById('room-working');
+  if (workEl) {
+    const wk = roomData && roomData.working;
+    const phaseKey = wk ? ({ opening: 'roomWorkingOpening', sending: 'roomWorkingSending', reply: 'roomWorkingReply' })[wk.phase] : '';
+    workEl.textContent = wk && phaseKey ? L(phaseKey, wk.name || roomAccountName(wk.slot)) : '';
+  }
   renderRoomForm();
   renderRoomAccountToggles();
   renderRoomList();
@@ -1659,6 +1679,10 @@ document.getElementById('room-relay-now').addEventListener('click', async () => 
     else if (r.relayOff) st.textContent = L('roomRelayOff');
     else st.textContent = L('roomRelayDone', r.delivered || 0, r.failed || 0, (r.skippedPin || 0) + (r.skippedWaiting || 0));
   }
+  refreshRoom();
+});
+document.getElementById('room-rounds').addEventListener('change', async (e) => {
+  await window.muse.roomMaxRounds(Number(e.target.value));
   refreshRoom();
 });
 document.getElementById('room-from').addEventListener('change', () => { roomFormSig = ''; renderRoomForm(); });

@@ -1,5 +1,27 @@
 # Changelog MuseCrew
 
+## v1.0.4 (Windows) — 2026-12-17
+
+Ruang Kru diperbaiki supaya benar-benar jadi grup.
+
+- **Relay di jendela tersembunyi per akun.** Tab akun yang tidak tampil
+  tidak pernah memuat riwayat chat muse.ai, jadi relay lama tidak bisa
+  membuktikan terkirim dan tidak pernah melihat balasan. Kini relay
+  membuka jendela offscreen (tidak tampil, tidak mencuri fokus) dengan
+  sesi akun tujuan, lalu menutupnya lagi. Satu akun satu waktu.
+- **Penanda halaman sesuai muse.ai sekarang** (`data-message-item`,
+  `data-message-role`, `data-hatch-assistant-message-body`, `aria-busy`).
+  Perbaikan bug lama: regex `\s` di skrip halaman tertulis `s`, sehingga
+  cek "pesan terbukti masuk chat" sering meleset.
+- **Balasan ditunggu sampai selesai** (tidak sedang mengetik + teks stabil,
+  maks 4 menit) dan dipastikan milik pesan ber-tag itu. Balasan yang belum
+  terbaca dicoba lagi di relay berikutnya (maks 6 jam).
+- **Mode grup:** setelah semua tujuan membalas (atau tertahan login/PIN),
+  balasan dirangkum jadi satu pesan "Ruang Kru" ke semua akun. Pesan
+  langsung ke satu akun: balasannya diteruskan ke pengirim. Batas putaran
+  di tab Ruang Kru: Mati / 1 (bawaan) / 2.
+- **Deteksi logout** tidak lagi salah kena kata "masuk"; akun logout
+  ditandai "menunggu login".
 ## v1.0.3 (Windows) — 2026-12-17
 
 Adaptasi pola UX dari bongkar Diehao （叠号 v0.8.0), tanpa protokol privat,

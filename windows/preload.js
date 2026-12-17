@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('muse', {
   roomRelayToggle: (enabled) => ipcRenderer.invoke('muse:room-relay-toggle', enabled),
   roomRelayAccount: (slot, enabled) => ipcRenderer.invoke('muse:room-relay-account', slot, enabled),
   roomRetry: (messageId) => ipcRenderer.invoke('muse:room-retry', messageId),
+  roomMaxRounds: (value) => ipcRenderer.invoke('muse:room-max-rounds', value),
 
   // v0.3.3: PIN pengunci per akun (verifikasi di main; renderer tidak
   // pernah menerima PIN asli).

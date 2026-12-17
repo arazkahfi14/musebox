@@ -47,14 +47,19 @@ function roomTargets(message, accounts) {
   return [];
 }
 
-function createRoomMessage({ fromSlot, fromName, target, text, now }) {
-  const clean = String(text || '').trim().slice(0, ROOM_MAX_TEXT);
+function createRoomMessage({ fromSlot, fromName, target, text, now, round, kind, parentId, maxText }) {
+  const clean = String(text || '').trim().slice(0, maxText || ROOM_MAX_TEXT);
   return {
     id: newMessageId(),
     fromSlot,
     fromName,
     target,
     text: clean,
+    // v1.0.4 grup: round 0 = pesan asli; round 1+ = rangkuman balasan
+    // yang diteruskan ke semua akun (kind 'digest', parentId = pesan asal).
+    round: Number(round) || 0,
+    kind: kind || 'post',
+    parentId: parentId || null,
     createdAt: now || Date.now(),
     deliveries: {},
     replies: [],
@@ -132,6 +137,111 @@ function applyReply(room, messageId, slot, fromName, text, now) {
   return reply;
 }
 
+// ---------- v1.0.4: status balasan + mode grup (rangkuman) ----------
+// Status balasan per target disimpan di delivery: reply = 'waiting'
+// (terkirim, balasan belum tertangkap) | 'done' | 'none' (menyerah).
+const REPLY_RETRY_WINDOW_MS = 6 * 60 * 60 * 1000; // coba tangkap balasan tertunda maks 6 jam
+const DIGEST_MAX_TEXT = 6000;
+const DIGEST_REPLY_MAX = 1200;
+const ROOM_MAX_ROUNDS = 2;
+
+function setReplyState(message, slot, replyState) {
+  const d = message.deliveries && message.deliveries[String(slot)];
+  if (d) d.reply = replyState;
+  return d;
+}
+
+// Kiriman yang sudah terkirim tapi balasannya belum tertangkap (mis.
+// aplikasi ditutup saat menunggu). Murni seleksi.
+function selectPendingReplies(room, accounts, relayEnabledFor, now) {
+  const t = now || Date.now();
+  const out = [];
+  for (const message of (room.messages || [])) {
+    for (const slot of roomTargets(message, accounts)) {
+      const d = message.deliveries[String(slot)];
+      if (!d || d.status !== 'delivered') continue;
+      if (message.replySeen && message.replySeen[String(slot)]) continue;
+      if (d.reply === 'done' || d.reply === 'none') continue;
+      if (t - (d.at || 0) > REPLY_RETRY_WINDOW_MS) continue;
+      if (typeof relayEnabledFor === 'function' && !relayEnabledFor(slot)) continue;
+      out.push({ message, slot });
+    }
+  }
+  return out;
+}
+
+// Target sudah "selesai" untuk keperluan rangkuman: balasan tertangkap,
+// menyerah menunggu balasan, gagal, atau tertahan (login/PIN) — yang
+// tertahan tidak boleh membuat grup macet selamanya.
+function deliverySettled(message, slot) {
+  const d = message.deliveries && message.deliveries[String(slot)];
+  if (!d) return true;
+  if (message.replySeen && message.replySeen[String(slot)]) return true;
+  if (d.status === 'failed') return true;
+  // 'late' = balasan belum tertangkap setelah batas tunggu; tetap dicoba
+  // ditangkap belakangan, tapi tidak menahan rangkuman grup.
+  if (d.status === 'delivered') return d.reply === 'none' || d.reply === 'done' || d.reply === 'late';
+  return d.status === 'queued' && /^waiting-(login|pin)$/.test(d.error || '');
+}
+
+// Rangkuman siap dikirim bila: masih di bawah batas putaran, belum
+// pernah dibuat, minimal satu balasan, dan semua target sudah selesai.
+function digestReady(message, accounts, maxRounds) {
+  if (message.digestId) return false;
+  if ((Number(message.round) || 0) >= (Number(maxRounds) || 0)) return false;
+  if (!(message.replies || []).length) return false;
+  return roomTargets(message, accounts).every((slot) => deliverySettled(message, slot));
+}
+
+function clip(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+function buildDigestText(message) {
+  const head = 'Balasan kru untuk pesan ' + (message.fromName || 'Ruang Kru') +
+    ': "' + clip(message.text, 300) + '". Silakan tanggapi bila perlu.';
+  const lines = (message.replies || []).map((r) => '- ' + (r.fromName || ('Akun ' + (r.fromSlot + 1))) + ': ' + clip(r.text, DIGEST_REPLY_MAX));
+  let text = head;
+  for (const line of lines) {
+    if ((text + '\n' + line).length > DIGEST_MAX_TEXT) { text += '\n- (balasan lain dipotong)'; break; }
+    text += '\n' + line;
+  }
+  return text;
+}
+
+// Buat pesan rangkuman (round + 1), tandai pesan asal. Pesan ke semua akun
+// -> rangkuman ke SEMUA akun (termasuk pengirim). Pesan langsung ke satu
+// akun -> balasannya diteruskan ke pengirim saja.
+function digestTarget(message) {
+  if (message.target === 'all') return 'all';
+  return Number(message.fromSlot) >= 0 ? Number(message.fromSlot) : 'all';
+}
+
+function createDigest(room, message, accounts, now) {
+  const digest = createRoomMessage({
+    fromSlot: -1,
+    fromName: 'Ruang Kru',
+    target: digestTarget(message),
+    text: buildDigestText(message),
+    now,
+    round: (Number(message.round) || 0) + 1,
+    kind: 'digest',
+    parentId: message.id,
+    maxText: DIGEST_MAX_TEXT,
+  });
+  initDeliveries(digest, accounts);
+  message.digestId = digest.id;
+  room.messages.push(digest);
+  return digest;
+}
+
+function normalizeMaxRounds(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(0, Math.min(ROOM_MAX_ROUNDS, Math.round(n)));
+}
+
 // Ringkasan untuk state() + badge tab Room.
 function roomSummary(room, relayEnabled) {
   let queued = 0;
@@ -169,7 +279,9 @@ function roomTag(senderName, text) {
 function relayDomHelpers() {
   return `
     function normalizeText(value) {
-      return String(value || '').replace(/\s+/g, ' ').trim();
+      // v1.0.4 FIX: di dalam template literal, \s harus ditulis \\s. Versi lama
+      // jadi /s+/ (menghapus huruf 's'), sehingga cek pesan terkirim selalu meleset.
+      return String(value || '').replace(/\\s+/g, ' ').trim();
     }
     function elementText(el) {
       if (!el) return '';
@@ -361,7 +473,157 @@ function buildLastReplyScript() {
   }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
 }
 
+// ---------- v1.0.4: skrip untuk jendela relay offscreen ----------
+// Selector di bawah DIVERIFIKASI ke muse.ai asli (2026-12-17):
+//   pesan  : [data-message-item="true"][data-message-role="user"|"assistant"]
+//            + data-message-id; pesan user punya span surrogate
+//            "User message: <teks>" (textContent, tetap ada walau tab hidden)
+//   isi    : [data-hatch-assistant-message-body]
+//   ngetik : [aria-busy="true"] di dalam pesan asisten yang sedang streaming
+//   memuat : [data-hatch-loading-state] (mis. chat_history)
+//   kolom  : textarea[aria-label="Message"]
+// Tab yang TIDAK tampil tidak pernah memuat riwayat chat (tetap
+// "Loading chat"), karena itu relay memakai jendela offscreen sendiri.
+function museDomHelpers() {
+  return relayDomHelpers() + `
+    function museComposer() {
+      return document.querySelector('textarea[aria-label="Message"]') ||
+        document.querySelector('[data-hatch-chat-composer-anchor] textarea') ||
+        findComposer();
+    }
+    function museItems() {
+      return [].slice.call(document.querySelectorAll('[data-message-item="true"]'));
+    }
+    function itemText(el) {
+      return normalizeText(el ? el.textContent : '');
+    }
+    function findTaggedUser(items, needle) {
+      if (!needle) return null;
+      for (var i = items.length - 1; i >= 0; i--) {
+        var it = items[i];
+        if (it.getAttribute('data-message-role') !== 'user') continue;
+        if (itemText(it).indexOf(needle) >= 0) return it;
+      }
+      return null;
+    }
+  `;
+}
+
+// Potongan awal teks ber-tag yang dipakai untuk mencari pesan di chat
+// (surrogate bisa memotong teks panjang).
+function tagNeedle(taggedText) {
+  return String(taggedText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+function buildWorkerProbeScript(taggedText) {
+  return `(function(){try{
+    var NEEDLE = ${JSON.stringify(tagNeedle(taggedText))};
+    ${museDomHelpers()}
+    var composer = museComposer();
+    var items = museItems();
+    var users = items.filter(function(e){ return e.getAttribute('data-message-role') === 'user'; });
+    var hit = findTaggedUser(items, NEEDLE);
+    var head = normalizeText(document.body ? document.body.textContent : '').slice(0, 3000);
+    return JSON.stringify({
+      ok: true,
+      host: location.hostname || '',
+      composerFound: !!composer,
+      composerText: composer ? elementText(composer) : '',
+      loading: !!document.querySelector('[data-hatch-loading-state="chat_history"]'),
+      login: !composer && (/Log into Muse|Use another account|Continue with/i.test(head) || !!document.querySelector('input[type="password"]')),
+      userCount: users.length,
+      itemCount: items.length,
+      taggedId: hit ? (hit.getAttribute('data-message-id') || '') : '',
+      alreadyInPage: !!hit
+    });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+function buildWorkerFocusScript() {
+  return `(function(){try{
+    ${museDomHelpers()}
+    var c = museComposer();
+    if (!c) return JSON.stringify({ ok: false, error: 'no-input' });
+    c.focus();
+    try { var n = String(c.value || '').length; if (c.setSelectionRange) c.setSelectionRange(n, n); } catch (e) {}
+    return JSON.stringify({ ok: true, composerText: elementText(c) });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+function buildWorkerSetTextScript(taggedText) {
+  return `(function(){try{
+    var TEXT = ${JSON.stringify(taggedText)};
+    ${museDomHelpers()}
+    var c = museComposer();
+    if (!c) return JSON.stringify({ ok: false, error: 'no-input' });
+    c.focus();
+    if ((c.tagName || '').toUpperCase() === 'TEXTAREA') {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(c, TEXT);
+    } else if (c.isContentEditable) {
+      document.execCommand('selectAll', false, null);
+      if (!document.execCommand('insertText', false, TEXT)) c.textContent = TEXT;
+    } else { c.value = TEXT; }
+    try { c.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: TEXT })); }
+    catch (e) { c.dispatchEvent(new Event('input', { bubbles: true })); }
+    return JSON.stringify({ ok: true, composerText: elementText(c) });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
+// Balasan untuk pesan ber-tag: semua pesan asisten SETELAH pesan user
+// itu sampai pesan user berikutnya. busy = masih streaming.
+function buildWorkerReplyScript(taggedText) {
+  return `(function(){try{
+    var NEEDLE = ${JSON.stringify(tagNeedle(taggedText))};
+    ${museDomHelpers()}
+    var items = museItems();
+    var hit = findTaggedUser(items, NEEDLE);
+    if (!hit) return JSON.stringify({ ok: true, found: false });
+    var idx = items.indexOf(hit);
+    // Teks satu pesan asisten: isi body (tanpa span surrogate); pesan yang
+    // sudah tervirtualisasi hanya punya surrogate "Assistant message: ...".
+    function assistantText(it) {
+      var body = it.querySelector('[data-hatch-assistant-message-body]');
+      if (body) {
+        var c = body.cloneNode(true);
+        c.querySelectorAll('[data-message-accessibility-surrogate],[data-copy-exclude]').forEach(function(x){ x.remove(); });
+        var t = normalizeText(c.textContent);
+        if (t) return t;
+      }
+      var s = it.querySelector('[data-message-accessibility-surrogate]');
+      return s ? normalizeText(s.textContent).replace(/^Assistant message:\\s*/i, '') : '';
+    }
+    var parts = []; var busy = false; var count = 0; var last = null;
+    for (var i = idx + 1; i < items.length; i++) {
+      var it = items[i];
+      var role = it.getAttribute('data-message-role');
+      if (role === 'user') break;
+      if (role !== 'assistant') continue;
+      count++;
+      last = it;
+      var t = assistantText(it);
+      if (t) parts.push(t);
+    }
+    // Masih "mengetik" = pesan asisten terakhir sedang streaming.
+    busy = !!(last && last.querySelector('[aria-busy="true"]'));
+    return JSON.stringify({ ok: true, found: true, busy: busy, count: count, text: parts.join('\\n\\n').slice(0, 4000) });
+  }catch(e){ return JSON.stringify({ ok: false, error: String((e && e.message) || e) }); }})();`;
+}
+
 module.exports = {
+  setReplyState,
+  selectPendingReplies,
+  deliverySettled,
+  digestReady,
+  buildDigestText,
+  digestTarget,
+  createDigest,
+  normalizeMaxRounds,
+  tagNeedle,
+  buildWorkerProbeScript,
+  buildWorkerFocusScript,
+  buildWorkerSetTextScript,
+  buildWorkerReplyScript,
+  ROOM_MAX_ROUNDS,
   ROOM_MAX_MESSAGES,
   ROOM_MAX_TEXT,
   newMessageId,
